@@ -1217,17 +1217,10 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                           : 'bg-slate-800 text-white border-slate-900'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-wider opacity-85">
-                          Banco Acumulado
-                        </span>
-                        {dadosFuncAtual.saldoAnterior !== 0 && (
-                          <span className="text-[9px] font-bold opacity-80">
-                            Ant: {formatarMinutosHoras(dadosFuncAtual.saldoAnterior)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                      <span className="text-[10px] font-black uppercase tracking-wider opacity-85 block truncate">
+                        Banco Acumulado
+                      </span>
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-lg font-black">
                           {formatarMinutosHoras(dadosFuncAtual.saldoAcumuladoFinal)}
                         </span>
