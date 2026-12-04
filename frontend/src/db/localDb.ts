@@ -37,10 +37,35 @@ export interface LocalStorageQueue {
   criado_em: string;
 }
 
+export interface LocalFuncionarioHoras {
+  id: string; // UUID
+  unidade: string; // 'MOGI' | 'SUZANO'
+  nome: string;
+  cargo?: string;
+  ativo: boolean; // false quando removido
+  criado_em: string;
+  sync_status: 'synced' | 'pending';
+}
+
+export interface LocalLancamentoHoras {
+  id: string; // UUID
+  funcionario_id: string;
+  unidade: string;
+  data: string; // YYYY-MM-DD
+  tipo: 'POSITIVA' | 'NEGATIVA' | 'AJUSTE';
+  minutos: number; // positivo para crédito (+), negativo para débito (-)
+  observacao: string;
+  excluido?: boolean;
+  criado_em: string;
+  sync_status: 'synced' | 'pending';
+}
+
 export class YamaPDVDatabase extends Dexie {
   vendas!: Table<LocalVenda, string>;
   sessoes!: Table<LocalSessao, string>;
   storageQueue!: Table<LocalStorageQueue, number>;
+  funcionariosHoras!: Table<LocalFuncionarioHoras, string>;
+  lancamentosHoras!: Table<LocalLancamentoHoras, string>;
 
   constructor() {
     super('YamaPDVLocalDB');
@@ -49,8 +74,14 @@ export class YamaPDVDatabase extends Dexie {
       sessoes: 'id, unidade, status, aberto_em, sync_status',
       storageQueue: '++id, bucket, caminho, criado_em'
     });
+    this.version(2).stores({
+      vendas: 'id, sessao_id, unidade, numero_sequencial, sync_status, criado_em',
+      sessoes: 'id, unidade, status, aberto_em, sync_status',
+      storageQueue: '++id, bucket, caminho, criado_em',
+      funcionariosHoras: 'id, unidade, ativo, sync_status, criado_em',
+      lancamentosHoras: 'id, funcionario_id, unidade, data, sync_status, criado_em'
+    });
   }
 }
 
 export const dbLocal = new YamaPDVDatabase();
-

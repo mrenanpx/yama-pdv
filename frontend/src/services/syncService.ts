@@ -1,5 +1,10 @@
 import { supabase, SUPABASE_URL, SUPABASE_KEY } from '../supabaseClient';
-import { dbLocal, type LocalVenda } from '../db/localDb';
+import {
+  dbLocal,
+  type LocalVenda,
+  type LocalFuncionarioHoras,
+  type LocalLancamentoHoras
+} from '../db/localDb';
 
 export type SyncStatusType = 'online' | 'offline' | 'syncing';
 
@@ -20,6 +25,7 @@ class SyncService {
   private lastSyncAt: Date | null = null;
   private listeners: Set<SyncListener> = new Set();
   private intervalId: any = null;
+  private tabelaBancoHorasIndisponivel: boolean = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -98,7 +104,15 @@ class SyncService {
       const pendentesVendas = await dbLocal.vendas.where('sync_status').equals('pending').count();
       const pendentesSessoes = await dbLocal.sessoes.where('sync_status').equals('pending').count();
       const pendentesUploads = await dbLocal.storageQueue.count();
-      this.pendingCount = pendentesVendas + pendentesSessoes + pendentesUploads;
+
+      let pendentesBH = 0;
+      if (!this.tabelaBancoHorasIndisponivel) {
+        const pFunc = await dbLocal.funcionariosHoras.where('sync_status').equals('pending').count();
+        const pLanc = await dbLocal.lancamentosHoras.where('sync_status').equals('pending').count();
+        pendentesBH = pFunc + pLanc;
+      }
+
+      this.pendingCount = pendentesVendas + pendentesSessoes + pendentesUploads + pendentesBH;
       this.notify();
       return this.pendingCount;
     } catch {
@@ -117,8 +131,6 @@ class SyncService {
     const timeoutId = setTimeout(() => controller.abort(), 3000);
 
     try {
-      // Ping HTTP direto ao endpoint REST do Supabase com no-store e timeout de 3s.
-      // Detecta quedas reais da operadora mesmo quando o roteador local continua ligado.
       const response = await fetch(`${SUPABASE_URL}/rest/v1/caixa_sessoes?select=id&limit=1`, {
         method: 'HEAD',
         headers: {
@@ -148,6 +160,46 @@ class SyncService {
     if (onlineAgora && this.pendingCount > 0 && !this.isSyncing) {
       await this.sincronizar();
     }
+  }
+
+  private async sincronizarBancoHorasFallbackStorage(unidadesAfetadas: string[]): Promise<boolean> {
+    let tudoOk = true;
+    for (const uni of unidadesAfetadas) {
+      try {
+        const funcionarios = await dbLocal.funcionariosHoras.where('unidade').equals(uni).toArray();
+        const lancamentos = await dbLocal.lancamentosHoras.where('unidade').equals(uni).toArray();
+        const jsonStr = JSON.stringify({
+          unidade: uni,
+          atualizado_em: new Date().toISOString(),
+          funcionarios,
+          lancamentos
+        });
+        const blob = new Blob([jsonStr], { type: 'application/json' });
+        const caminho = `${uni.toLowerCase()}/banco_horas/banco_horas_dados.json`;
+
+        const { error } = await supabase.storage
+          .from('relatorios')
+          .upload(caminho, blob, { contentType: 'application/json', upsert: true });
+
+        if (!error) {
+          for (const f of funcionarios) {
+            if (f.sync_status === 'pending') {
+              await dbLocal.funcionariosHoras.update(f.id, { sync_status: 'synced' });
+            }
+          }
+          for (const l of lancamentos) {
+            if (l.sync_status === 'pending') {
+              await dbLocal.lancamentosHoras.update(l.id, { sync_status: 'synced' });
+            }
+          }
+        } else {
+          tudoOk = false;
+        }
+      } catch {
+        tudoOk = false;
+      }
+    }
+    return tudoOk;
   }
 
   public async sincronizar(): Promise<{ sucesso: boolean; sincronizados: number; erro?: string }> {
@@ -245,7 +297,6 @@ class SyncService {
               .select('id');
 
             if (!error) {
-              // Se a venda foi criada e cancelada enquanto estava offline (ainda não existia no Supabase), insere já como CANCELADO
               if (!atualizadas || atualizadas.length === 0) {
                 const { error: errInsertCancel } = await supabase.from('vendas').insert([payload]);
                 if (!errInsertCancel || errInsertCancel.code === '23505') {
@@ -258,7 +309,6 @@ class SyncService {
               }
             }
           } else {
-            // Inserção normal
             const { error } = await supabase.from('vendas').insert([payload]);
             if (!error || error.code === '23505') {
               await dbLocal.vendas.update(venda.id, { sync_status: 'synced', sync_action: undefined });
@@ -290,6 +340,82 @@ class SyncService {
         }
       }
 
+      // 4. Sincronizar Funcionários e Lançamentos do Banco de Horas
+      const funcPendentes = await dbLocal.funcionariosHoras.where('sync_status').equals('pending').toArray();
+      const lancPendentes = await dbLocal.lancamentosHoras.where('sync_status').equals('pending').toArray();
+
+      if (funcPendentes.length > 0 || lancPendentes.length > 0) {
+        let tabelaNaoCriada = false;
+
+        for (const func of funcPendentes) {
+          try {
+            const payload = {
+              id: func.id,
+              unidade: func.unidade,
+              nome: func.nome,
+              cargo: func.cargo || '',
+              ativo: func.ativo,
+              criado_em: func.criado_em
+            };
+
+            const { error } = await supabase.from('banco_horas_funcionarios').upsert(payload);
+            if (!error) {
+              this.tabelaBancoHorasIndisponivel = false;
+              await dbLocal.funcionariosHoras.update(func.id, { sync_status: 'synced' });
+              totalSincronizados++;
+            } else if (error.code === 'PGRST205' || error.code === '42P01') {
+              tabelaNaoCriada = true;
+              break;
+            }
+          } catch (e) {
+            console.error('Erro ao sincronizar funcionário banco de horas:', func.id, e);
+          }
+        }
+
+        if (!tabelaNaoCriada) {
+          for (const lanc of lancPendentes) {
+            try {
+              const payload = {
+                id: lanc.id,
+                funcionario_id: lanc.funcionario_id,
+                unidade: lanc.unidade,
+                data: lanc.data,
+                tipo: lanc.tipo,
+                minutos: lanc.minutos,
+                observacao: lanc.observacao || '',
+                excluido: !!lanc.excluido,
+                criado_em: lanc.criado_em
+              };
+
+              const { error } = await supabase.from('banco_horas_lancamentos').upsert(payload);
+              if (!error) {
+                this.tabelaBancoHorasIndisponivel = false;
+                await dbLocal.lancamentosHoras.update(lanc.id, { sync_status: 'synced' });
+                totalSincronizados++;
+              } else if (error.code === 'PGRST205' || error.code === '42P01') {
+                tabelaNaoCriada = true;
+                break;
+              }
+            } catch (e) {
+              console.error('Erro ao sincronizar lançamento banco de horas:', lanc.id, e);
+            }
+          }
+        }
+
+        if (tabelaNaoCriada) {
+          const unidadesAfetadas = Array.from(
+            new Set([...funcPendentes.map(f => f.unidade), ...lancPendentes.map(l => l.unidade)])
+          );
+          const salvouNoStorage = await this.sincronizarBancoHorasFallbackStorage(unidadesAfetadas);
+          if (!salvouNoStorage) {
+            this.tabelaBancoHorasIndisponivel = true;
+          } else {
+            this.tabelaBancoHorasIndisponivel = false;
+            totalSincronizados += funcPendentes.length + lancPendentes.length;
+          }
+        }
+      }
+
       this.lastSyncAt = new Date();
       await this.contarPendentes();
       return { sucesso: true, sincronizados: totalSincronizados };
@@ -299,6 +425,131 @@ class SyncService {
     } finally {
       this.isSyncing = false;
       this.notify();
+    }
+  }
+
+  public async carregarBancoHorasNuvem(unidade: string): Promise<void> {
+    if (!navigator.onLine || !this.isOnline) return;
+
+    try {
+      const { data: funcsNuvem, error: errFunc } = await supabase
+        .from('banco_horas_funcionarios')
+        .select('*')
+        .eq('unidade', unidade);
+
+      if (!errFunc && funcsNuvem) {
+        this.tabelaBancoHorasIndisponivel = false;
+
+        const pendentesFunc = await dbLocal.funcionariosHoras
+          .where('unidade')
+          .equals(unidade)
+          .and(f => f.sync_status === 'pending')
+          .toArray();
+        const idsFuncPendentes = new Set(pendentesFunc.map(f => String(f.id)));
+
+        const funcsSalvar: LocalFuncionarioHoras[] = funcsNuvem
+          .filter(f => !idsFuncPendentes.has(String(f.id)))
+          .map(f => ({
+            id: String(f.id),
+            unidade: f.unidade,
+            nome: f.nome,
+            cargo: f.cargo || '',
+            ativo: f.ativo !== false,
+            criado_em: f.criado_em || new Date().toISOString(),
+            sync_status: 'synced'
+          }));
+
+        if (funcsSalvar.length > 0) {
+          await dbLocal.funcionariosHoras.bulkPut(funcsSalvar);
+        }
+
+        const { data: lancsNuvem, error: errLanc } = await supabase
+          .from('banco_horas_lancamentos')
+          .select('*')
+          .eq('unidade', unidade);
+
+        if (!errLanc && lancsNuvem) {
+          const pendentesLanc = await dbLocal.lancamentosHoras
+            .where('unidade')
+            .equals(unidade)
+            .and(l => l.sync_status === 'pending')
+            .toArray();
+          const idsLancPendentes = new Set(pendentesLanc.map(l => String(l.id)));
+
+          const lancsSalvar: LocalLancamentoHoras[] = lancsNuvem
+            .filter(l => !idsLancPendentes.has(String(l.id)))
+            .map(l => ({
+              id: String(l.id),
+              funcionario_id: String(l.funcionario_id),
+              unidade: l.unidade,
+              data: String(l.data).slice(0, 10),
+              tipo: l.tipo,
+              minutos: Number(l.minutos),
+              observacao: l.observacao || '',
+              excluido: !!l.excluido,
+              criado_em: l.criado_em || new Date().toISOString(),
+              sync_status: 'synced'
+            }));
+
+          if (lancsSalvar.length > 0) {
+            await dbLocal.lancamentosHoras.bulkPut(lancsSalvar);
+          }
+        }
+        return;
+      }
+
+      // Fallback: se a tabela SQL ainda não foi criada (PGRST205), busca o backup JSON no Storage
+      if (errFunc && (errFunc.code === 'PGRST205' || errFunc.code === '42P01')) {
+        const caminho = `${unidade.toLowerCase()}/banco_horas/banco_horas_dados.json`;
+        const { data: blobJson, error: errDown } = await supabase.storage
+          .from('relatorios')
+          .download(caminho);
+
+        if (!errDown && blobJson) {
+          const texto = await blobJson.text();
+          const parsed = JSON.parse(texto);
+
+          if (Array.isArray(parsed.funcionarios)) {
+            const pendentesFunc = await dbLocal.funcionariosHoras
+              .where('unidade')
+              .equals(unidade)
+              .and(f => f.sync_status === 'pending')
+              .toArray();
+            const idsFuncPendentes = new Set(pendentesFunc.map(f => String(f.id)));
+
+            const funcsSalvar: LocalFuncionarioHoras[] = parsed.funcionarios
+              .filter((f: any) => !idsFuncPendentes.has(String(f.id)))
+              .map((f: any) => ({
+                ...f,
+                sync_status: 'synced'
+              }));
+            if (funcsSalvar.length > 0) {
+              await dbLocal.funcionariosHoras.bulkPut(funcsSalvar);
+            }
+          }
+
+          if (Array.isArray(parsed.lancamentos)) {
+            const pendentesLanc = await dbLocal.lancamentosHoras
+              .where('unidade')
+              .equals(unidade)
+              .and(l => l.sync_status === 'pending')
+              .toArray();
+            const idsLancPendentes = new Set(pendentesLanc.map(l => String(l.id)));
+
+            const lancsSalvar: LocalLancamentoHoras[] = parsed.lancamentos
+              .filter((l: any) => !idsLancPendentes.has(String(l.id)))
+              .map((l: any) => ({
+                ...l,
+                sync_status: 'synced'
+              }));
+            if (lancsSalvar.length > 0) {
+              await dbLocal.lancamentosHoras.bulkPut(lancsSalvar);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Falha ao carregar Banco de Horas da nuvem (mantendo dados locais):', e);
     }
   }
 

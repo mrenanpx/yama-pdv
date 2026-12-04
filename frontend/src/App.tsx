@@ -15,6 +15,7 @@ import autoTable from 'jspdf-autotable';
 import { dbLocal, type LocalVenda } from './db/localDb';
 import { syncService } from './services/syncService';
 import { useSyncStatus } from './hooks/useSyncStatus';
+import { BancoHorasModal } from './components/BancoHorasModal';
 
 const SETORES = [
   { id: 'MATERIAIS', label: 'MATERIAL', icon: Scissors, shortcut: 'F1' },
@@ -256,7 +257,7 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && modalAberto !== 'calculadora') {
+      if (e.key === 'Escape' && modalAberto !== 'calculadora' && modalAberto !== 'banco_horas') {
         if (vendaParaCancelar) {
           setVendaParaCancelar(null);
         } else if (modalAberto) {
@@ -1652,6 +1653,21 @@ export default function App() {
             )}
           </div>
 
+          <div className="relative group/tip">
+            <button 
+              onClick={() => setModalAberto('banco_horas')} 
+              className="w-full flex items-center gap-3.5 px-3.5 py-3 rounded-xl hover:bg-purple-50 text-slate-600 hover:text-purple-700 font-bold text-xs transition-all cursor-pointer group/btn"
+            >
+              <Clock className="w-5 h-5 text-purple-600 shrink-0 group-hover/btn:scale-140 transition-transform" />
+              {sidebarExpandida && <span className="truncate">Banco de Horas</span>}
+            </button>
+            {!sidebarExpandida && (
+              <div className="absolute left-full ml-3 top-1/2 -translate-y-1/2 bg-slate-900 text-white text-[10px] font-bold px-3 py-1.5 rounded-lg shadow-xl opacity-0 group-hover/tip:opacity-100 pointer-events-none transition whitespace-nowrap z-50 border border-slate-700">
+                Banco de Horas
+              </div>
+            )}
+          </div>
+
           <div className="my-2 border-t border-slate-200" />
         </div>
 
@@ -2036,7 +2052,16 @@ export default function App() {
 
         {/* MODAIS */}
         <AnimatePresence>
-          {modalAberto && (
+          {modalAberto === 'banco_horas' && (
+            <BancoHorasModal
+              aberto={true}
+              onFechar={() => setModalAberto(null)}
+              unidade={unidade}
+              dadosUnidade={DADOS_UNIDADES[unidade] || DADOS_UNIDADES["MOGI"]}
+              dispararToast={dispararToast}
+            />
+          )}
+          {modalAberto && modalAberto !== 'banco_horas' && (
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
