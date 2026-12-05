@@ -1425,7 +1425,6 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                             <input
                               type="number"
                               min={0}
-                              max={24}
                               value={horasInput}
                               onChange={e => setHorasInput(e.target.value)}
                               className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm font-black text-center text-slate-800 focus:outline-none focus:border-sky-500"
