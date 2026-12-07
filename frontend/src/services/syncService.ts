@@ -18,29 +18,78 @@ export interface SyncState {
 
 type SyncListener = (state: SyncState) => void;
 
+function isErroDeRede(err: any): boolean {
+  if (!err) return false;
+  const msg = String(err.message || err.details || err || '').toLowerCase();
+  return (
+    err.name === 'AbortError' ||
+    err.name === 'TypeError' ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed') ||
+    msg.includes('aborted') ||
+    msg.includes('fetch')
+  );
+}
+
 class SyncService {
   private isOnline: boolean = typeof navigator !== 'undefined' ? navigator.onLine : true;
   private isSyncing: boolean = false;
+  private syncQueued: boolean = false;
   private pendingCount: number = 0;
   private lastSyncAt: Date | null = null;
   private listeners: Set<SyncListener> = new Set();
-  private intervalId: any = null;
+  private heartbeatTimer: any = null;
   private tabelaBancoHorasIndisponivel: boolean = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => this.handleNetworkChange(true));
       window.addEventListener('offline', () => this.handleNetworkChange(false));
+      window.addEventListener('focus', () => {
+        if (!this.isOnline || this.pendingCount > 0) {
+          void this.verificarEAtualizar();
+        }
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && (!this.isOnline || this.pendingCount > 0)) {
+          void this.verificarEAtualizar();
+        }
+      });
 
-      // Checagem periódica real a cada 15 segundos
-      this.intervalId = setInterval(() => {
-        this.verificarEAtualizar();
-      }, 15000);
+      // Verificação inicial rápida + limpeza de itens obsoletos
+      setTimeout(async () => {
+        await this.limparUploadsObsoletos();
+        await this.verificarEAtualizar();
+        this.agendarProximoCheck();
+      }, 400);
+    }
+  }
 
-      // Verificação inicial rápida
-      setTimeout(() => {
-        this.verificarEAtualizar();
-      }, 500);
+  private agendarProximoCheck() {
+    if (this.heartbeatTimer) {
+      clearTimeout(this.heartbeatTimer);
+    }
+    // Quando offline ou com dados aguardando envio, checa a cada 8s para enviar no primeiro sinal de internet.
+    // Quando online e 100% sincronizado, checa a cada 20s de forma leve.
+    const intervalo = !this.isOnline || this.pendingCount > 0 ? 8000 : 20000;
+    this.heartbeatTimer = setTimeout(async () => {
+      await this.verificarEAtualizar();
+      this.agendarProximoCheck();
+    }, intervalo);
+  }
+
+  private async limparUploadsObsoletos() {
+    try {
+      const itens = await dbLocal.storageQueue.toArray();
+      for (const item of itens) {
+        if (item.id && item.caminho && item.caminho.includes('/banco_horas/')) {
+          await dbLocal.storageQueue.delete(item.id);
+        }
+      }
+    } catch {
+      // Ignora erro silenciosamente
     }
   }
 
@@ -73,6 +122,7 @@ class SyncService {
     if (this.isOnline !== online) {
       this.isOnline = online;
       this.notify();
+      this.agendarProximoCheck();
     }
   }
 
@@ -91,12 +141,14 @@ class SyncService {
     if (!online) {
       this.isOnline = false;
       this.notify();
+      this.agendarProximoCheck();
       return;
     }
     const conectado = await this.testarConexao();
     if (conectado) {
       await this.sincronizar();
     }
+    this.agendarProximoCheck();
   }
 
   public async contarPendentes(): Promise<number> {
@@ -154,6 +206,7 @@ class SyncService {
   }
 
   public async verificarEAtualizar() {
+    await this.limparUploadsObsoletos();
     await this.contarPendentes();
     const onlineAgora = await this.testarConexao();
 
@@ -162,53 +215,16 @@ class SyncService {
     }
   }
 
-  private async sincronizarBancoHorasFallbackStorage(unidadesAfetadas: string[]): Promise<boolean> {
-    let tudoOk = true;
-    for (const uni of unidadesAfetadas) {
-      try {
-        const funcionarios = await dbLocal.funcionariosHoras.where('unidade').equals(uni).toArray();
-        const lancamentos = await dbLocal.lancamentosHoras.where('unidade').equals(uni).toArray();
-        const jsonStr = JSON.stringify({
-          unidade: uni,
-          atualizado_em: new Date().toISOString(),
-          funcionarios,
-          lancamentos
-        });
-        const blob = new Blob([jsonStr], { type: 'application/json' });
-        const caminho = `${uni.toLowerCase()}/banco_horas/banco_horas_dados.json`;
-
-        const { error } = await supabase.storage
-          .from('relatorios')
-          .upload(caminho, blob, { contentType: 'application/json', upsert: true });
-
-        if (!error) {
-          for (const f of funcionarios) {
-            if (f.sync_status === 'pending') {
-              await dbLocal.funcionariosHoras.update(f.id, { sync_status: 'synced' });
-            }
-          }
-          for (const l of lancamentos) {
-            if (l.sync_status === 'pending') {
-              await dbLocal.lancamentosHoras.update(l.id, { sync_status: 'synced' });
-            }
-          }
-        } else {
-          tudoOk = false;
-        }
-      } catch {
-        tudoOk = false;
-      }
-    }
-    return tudoOk;
-  }
-
   public async sincronizar(): Promise<{ sucesso: boolean; sincronizados: number; erro?: string }> {
     if (this.isSyncing) {
+      // Marca para rodar uma nova passada assim que a sincronização atual terminar
+      this.syncQueued = true;
       return { sucesso: true, sincronizados: 0 };
     }
 
     const conectado = await this.testarConexao();
     if (!conectado) {
+      this.agendarProximoCheck();
       return { sucesso: false, sincronizados: 0, erro: 'Sem conexão com a internet.' };
     }
 
@@ -218,7 +234,9 @@ class SyncService {
     let totalSincronizados = 0;
 
     try {
-      // 1. Sincronizar Sessões Pendentes
+      await this.limparUploadsObsoletos();
+
+      // 1. Sincronizar Sessões Pendentes (SEMPRE PRIMEIRO por causa da chave estrangeira de vendas)
       const sessoesPendentes = await dbLocal.sessoes.where('sync_status').equals('pending').toArray();
       for (const sessao of sessoesPendentes) {
         try {
@@ -238,193 +256,286 @@ class SyncService {
             .select('id')
             .eq('id', sessao.id);
 
-          if (!errBusca) {
-            let errOperacao: any = null;
-            if (jaExiste && jaExiste.length > 0) {
-              const { error } = await supabase
-                .from('caixa_sessoes')
-                .update({
-                  status: sessao.status,
-                  troco_inicial: sessao.troco_inicial,
-                  caixa_2_ativo: sessao.caixa_2_ativo,
-                  ...(sessao.fechado_em ? { fechado_em: sessao.fechado_em } : {}),
-                  ...(sessao.repasse_caixa_2 !== undefined ? { repasse_caixa_2: sessao.repasse_caixa_2 } : {})
-                })
-                .eq('id', sessao.id);
-              errOperacao = error;
-            } else {
-              const { error } = await supabase.from('caixa_sessoes').insert([payload]);
-              if (error && error.code === '23505') {
-                errOperacao = null;
-              } else {
-                errOperacao = error;
-              }
+          if (errBusca) {
+            if (isErroDeRede(errBusca)) {
+              this.reportarStatusRede(false);
+              break;
             }
+            continue;
+          }
 
-            if (!errOperacao) {
-              await dbLocal.sessoes.update(sessao.id, { sync_status: 'synced' });
-              totalSincronizados++;
-            }
+          let errOperacao: any = null;
+          if (jaExiste && jaExiste.length > 0) {
+            const { error } = await supabase
+              .from('caixa_sessoes')
+              .update({
+                status: sessao.status,
+                troco_inicial: sessao.troco_inicial,
+                caixa_2_ativo: sessao.caixa_2_ativo,
+                ...(sessao.fechado_em ? { fechado_em: sessao.fechado_em } : {}),
+                ...(sessao.repasse_caixa_2 !== undefined ? { repasse_caixa_2: sessao.repasse_caixa_2 } : {})
+              })
+              .eq('id', sessao.id);
+            errOperacao = error;
+          } else {
+            const { error } = await supabase.from('caixa_sessoes').insert([payload]);
+            errOperacao = error && error.code === '23505' ? null : error;
+          }
+
+          if (!errOperacao) {
+            await dbLocal.sessoes.update(sessao.id, { sync_status: 'synced' });
+            totalSincronizados++;
+          } else if (isErroDeRede(errOperacao)) {
+            this.reportarStatusRede(false);
+            break;
           }
         } catch (e) {
+          if (isErroDeRede(e)) {
+            this.reportarStatusRede(false);
+            break;
+          }
           console.error('Erro ao sincronizar sessão:', sessao.id, e);
         }
       }
 
-      // 2. Sincronizar Vendas Pendentes (Inserts e Cancelamentos)
-      const vendasPendentes = await dbLocal.vendas.where('sync_status').equals('pending').toArray();
-      for (const venda of vendasPendentes) {
-        try {
-          const payload = {
-            id: venda.id,
-            sessao_id: venda.sessao_id,
-            unidade: venda.unidade,
-            numero_sequencial: venda.numero_sequencial,
-            setor: venda.setor,
-            valor: venda.valor,
-            quantidade: venda.quantidade,
-            forma_pagto: venda.forma_pagto,
-            observacao: venda.observacao,
-            is_caixa_2: venda.is_caixa_2,
-            criado_em: venda.criado_em
-          };
+      // 2. Sincronizar Vendas Pendentes (Inserts e Cancelamentos) em ordem cronológica
+      if (this.isOnline) {
+        const vendasPendentes = await dbLocal.vendas.where('sync_status').equals('pending').sortBy('criado_em');
+        for (const venda of vendasPendentes) {
+          try {
+            const payload = {
+              id: venda.id,
+              sessao_id: venda.sessao_id,
+              unidade: venda.unidade,
+              numero_sequencial: venda.numero_sequencial,
+              setor: venda.setor,
+              valor: venda.valor,
+              quantidade: venda.quantidade,
+              forma_pagto: venda.forma_pagto,
+              observacao: venda.observacao,
+              is_caixa_2: venda.is_caixa_2,
+              criado_em: venda.criado_em
+            };
 
-          if (venda.sync_action === 'cancel') {
-            const { data: atualizadas, error } = await supabase
-              .from('vendas')
-              .update({ forma_pagto: 'CANCELADO', observacao: venda.observacao })
-              .eq('id', venda.id)
-              .select('id');
+            if (venda.sync_action === 'cancel') {
+              const { data: atualizadas, error } = await supabase
+                .from('vendas')
+                .update({ forma_pagto: 'CANCELADO', observacao: venda.observacao })
+                .eq('id', venda.id)
+                .select('id');
 
-            if (!error) {
-              if (!atualizadas || atualizadas.length === 0) {
-                const { error: errInsertCancel } = await supabase.from('vendas').insert([payload]);
-                if (!errInsertCancel || errInsertCancel.code === '23505') {
+              if (!error) {
+                if (!atualizadas || atualizadas.length === 0) {
+                  const { error: errInsertCancel } = await supabase.from('vendas').insert([payload]);
+                  if (!errInsertCancel || errInsertCancel.code === '23505') {
+                    await dbLocal.vendas.update(venda.id, { sync_status: 'synced', sync_action: undefined });
+                    totalSincronizados++;
+                  } else if (isErroDeRede(errInsertCancel)) {
+                    this.reportarStatusRede(false);
+                    break;
+                  }
+                } else {
                   await dbLocal.vendas.update(venda.id, { sync_status: 'synced', sync_action: undefined });
                   totalSincronizados++;
                 }
-              } else {
+              } else if (isErroDeRede(error)) {
+                this.reportarStatusRede(false);
+                break;
+              }
+            } else {
+              const { error } = await supabase.from('vendas').insert([payload]);
+              if (!error || error.code === '23505') {
                 await dbLocal.vendas.update(venda.id, { sync_status: 'synced', sync_action: undefined });
                 totalSincronizados++;
+              } else if (isErroDeRede(error)) {
+                this.reportarStatusRede(false);
+                break;
               }
             }
-          } else {
-            const { error } = await supabase.from('vendas').insert([payload]);
-            if (!error || error.code === '23505') {
-              await dbLocal.vendas.update(venda.id, { sync_status: 'synced', sync_action: undefined });
-              totalSincronizados++;
+          } catch (e) {
+            if (isErroDeRede(e)) {
+              this.reportarStatusRede(false);
+              break;
             }
+            console.error('Erro ao sincronizar venda:', venda.id, e);
           }
-        } catch (e) {
-          console.error('Erro ao sincronizar venda:', venda.id, e);
         }
       }
 
-      // 3. Sincronizar Uploads de Relatórios Pendentes (PDFs)
-      const uploadsPendentes = await dbLocal.storageQueue.toArray();
-      for (const uploadItem of uploadsPendentes) {
-        try {
-          const { error } = await supabase.storage
-            .from(uploadItem.bucket)
-            .upload(uploadItem.caminho, uploadItem.blob, {
-              contentType: uploadItem.contentType,
-              upsert: true
-            });
+      // 3. Sincronizar Uploads de Relatórios de Fechamento Pendentes (PDFs)
+      if (this.isOnline) {
+        const uploadsPendentes = await dbLocal.storageQueue.toArray();
+        for (const uploadItem of uploadsPendentes) {
+          try {
+            if (!uploadItem.id) continue;
+            if (uploadItem.caminho.includes('/banco_horas/')) {
+              await dbLocal.storageQueue.delete(uploadItem.id);
+              continue;
+            }
 
-          if (!error && uploadItem.id) {
-            await dbLocal.storageQueue.delete(uploadItem.id);
-            totalSincronizados++;
+            // Tenta INSERT puro primeiro (compatível com políticas RLS que permitem apenas INSERT)
+            const { error: errInsert } = await supabase.storage
+              .from(uploadItem.bucket)
+              .upload(uploadItem.caminho, uploadItem.blob, {
+                contentType: uploadItem.contentType,
+                upsert: false
+              });
+
+            if (!errInsert) {
+              await dbLocal.storageQueue.delete(uploadItem.id);
+              totalSincronizados++;
+              continue;
+            }
+
+            if (isErroDeRede(errInsert)) {
+              this.reportarStatusRede(false);
+              break;
+            }
+
+            const msgErr = String((errInsert as any).message || '').toLowerCase();
+            const statusErr = String((errInsert as any).statusCode || '');
+            const jaExisteArquivo =
+              statusErr === '409' ||
+              msgErr.includes('already exists') ||
+              msgErr.includes('duplicate');
+
+            if (jaExisteArquivo) {
+              // Tenta sobrescrever; se a política RLS do Storage não permitir UPDATE, salva cópia com sufixo ou conclui
+              const { error: errUpsert } = await supabase.storage
+                .from(uploadItem.bucket)
+                .upload(uploadItem.caminho, uploadItem.blob, {
+                  contentType: uploadItem.contentType,
+                  upsert: true
+                });
+
+              if (!errUpsert) {
+                await dbLocal.storageQueue.delete(uploadItem.id);
+                totalSincronizados++;
+              } else if (!isErroDeRede(errUpsert)) {
+                // O arquivo original do dia já está salvo no Storage e o RLS bloqueia sobrescrita: remove da fila para não travar
+                await dbLocal.storageQueue.delete(uploadItem.id);
+                totalSincronizados++;
+              } else {
+                this.reportarStatusRede(false);
+                break;
+              }
+            }
+          } catch (e) {
+            if (isErroDeRede(e)) {
+              this.reportarStatusRede(false);
+              break;
+            }
+            console.error('Erro ao sincronizar upload de arquivo:', uploadItem.caminho, e);
           }
-        } catch (e) {
-          console.error('Erro ao sincronizar upload de arquivo:', uploadItem.caminho, e);
         }
       }
 
       // 4. Sincronizar Funcionários e Lançamentos do Banco de Horas
-      const funcPendentes = await dbLocal.funcionariosHoras.where('sync_status').equals('pending').toArray();
-      const lancPendentes = await dbLocal.lancamentosHoras.where('sync_status').equals('pending').toArray();
+      if (this.isOnline) {
+        const funcPendentes = await dbLocal.funcionariosHoras.where('sync_status').equals('pending').toArray();
+        const lancPendentes = await dbLocal.lancamentosHoras.where('sync_status').equals('pending').toArray();
 
-      if (funcPendentes.length > 0 || lancPendentes.length > 0) {
-        let tabelaNaoCriada = false;
+        if (funcPendentes.length > 0 || lancPendentes.length > 0) {
+          let tabelaNaoCriada = false;
 
-        for (const func of funcPendentes) {
-          try {
-            const payload = {
-              id: func.id,
-              unidade: func.unidade,
-              nome: func.nome,
-              cargo: func.cargo || '',
-              ativo: func.ativo,
-              criado_em: func.criado_em
-            };
-
-            const { error } = await supabase.from('banco_horas_funcionarios').upsert(payload);
-            if (!error) {
-              this.tabelaBancoHorasIndisponivel = false;
-              await dbLocal.funcionariosHoras.update(func.id, { sync_status: 'synced' });
-              totalSincronizados++;
-            } else if (error.code === 'PGRST205' || error.code === '42P01') {
-              tabelaNaoCriada = true;
-              break;
-            }
-          } catch (e) {
-            console.error('Erro ao sincronizar funcionário banco de horas:', func.id, e);
-          }
-        }
-
-        if (!tabelaNaoCriada) {
-          for (const lanc of lancPendentes) {
+          for (const func of funcPendentes) {
             try {
               const payload = {
-                id: lanc.id,
-                funcionario_id: lanc.funcionario_id,
-                unidade: lanc.unidade,
-                data: lanc.data,
-                tipo: lanc.tipo,
-                minutos: lanc.minutos,
-                observacao: lanc.observacao || '',
-                excluido: !!lanc.excluido,
-                criado_em: lanc.criado_em
+                id: func.id,
+                unidade: func.unidade,
+                nome: func.nome,
+                cargo: func.cargo || '',
+                ativo: func.ativo,
+                criado_em: func.criado_em
               };
 
-              const { error } = await supabase.from('banco_horas_lancamentos').upsert(payload);
+              const { error } = await supabase.from('banco_horas_funcionarios').upsert(payload);
               if (!error) {
                 this.tabelaBancoHorasIndisponivel = false;
-                await dbLocal.lancamentosHoras.update(lanc.id, { sync_status: 'synced' });
+                await dbLocal.funcionariosHoras.update(func.id, { sync_status: 'synced' });
                 totalSincronizados++;
               } else if (error.code === 'PGRST205' || error.code === '42P01') {
                 tabelaNaoCriada = true;
                 break;
+              } else if (isErroDeRede(error)) {
+                this.reportarStatusRede(false);
+                break;
               }
             } catch (e) {
-              console.error('Erro ao sincronizar lançamento banco de horas:', lanc.id, e);
+              if (isErroDeRede(e)) {
+                this.reportarStatusRede(false);
+                break;
+              }
+              console.error('Erro ao sincronizar funcionário banco de horas:', func.id, e);
             }
           }
-        }
 
-        if (tabelaNaoCriada) {
-          const unidadesAfetadas = Array.from(
-            new Set([...funcPendentes.map(f => f.unidade), ...lancPendentes.map(l => l.unidade)])
-          );
-          const salvouNoStorage = await this.sincronizarBancoHorasFallbackStorage(unidadesAfetadas);
-          if (!salvouNoStorage) {
+          if (!tabelaNaoCriada && this.isOnline) {
+            for (const lanc of lancPendentes) {
+              try {
+                const payload = {
+                  id: lanc.id,
+                  funcionario_id: lanc.funcionario_id,
+                  unidade: lanc.unidade,
+                  data: lanc.data,
+                  tipo: lanc.tipo,
+                  minutos: lanc.minutos,
+                  observacao: lanc.observacao || '',
+                  excluido: !!lanc.excluido,
+                  criado_em: lanc.criado_em
+                };
+
+                const { error } = await supabase.from('banco_horas_lancamentos').upsert(payload);
+                if (!error) {
+                  this.tabelaBancoHorasIndisponivel = false;
+                  await dbLocal.lancamentosHoras.update(lanc.id, { sync_status: 'synced' });
+                  totalSincronizados++;
+                } else if (error.code === 'PGRST205' || error.code === '42P01') {
+                  tabelaNaoCriada = true;
+                  break;
+                } else if (isErroDeRede(error)) {
+                  this.reportarStatusRede(false);
+                  break;
+                }
+              } catch (e) {
+                if (isErroDeRede(e)) {
+                  this.reportarStatusRede(false);
+                  break;
+                }
+                console.error('Erro ao sincronizar lançamento banco de horas:', lanc.id, e);
+              }
+            }
+          }
+
+          if (tabelaNaoCriada) {
             this.tabelaBancoHorasIndisponivel = true;
-          } else {
-            this.tabelaBancoHorasIndisponivel = false;
-            totalSincronizados += funcPendentes.length + lancPendentes.length;
           }
         }
       }
 
-      this.lastSyncAt = new Date();
+      if (this.isOnline) {
+        this.lastSyncAt = new Date();
+      }
       await this.contarPendentes();
       return { sucesso: true, sincronizados: totalSincronizados };
     } catch (err: any) {
+      if (isErroDeRede(err)) {
+        this.reportarStatusRede(false);
+      }
       console.error('Falha geral no processo de sincronização:', err);
       return { sucesso: false, sincronizados: totalSincronizados, erro: err.message || 'Falha ao sincronizar' };
     } finally {
       this.isSyncing = false;
       this.notify();
+      this.agendarProximoCheck();
+
+      // Se novas vendas/ações entraram enquanto sincronizava e ainda estamos online, drena imediatamente
+      if (this.syncQueued && this.isOnline) {
+        this.syncQueued = false;
+        void this.sincronizar();
+      } else {
+        this.syncQueued = false;
+      }
     }
   }
 
@@ -495,60 +606,13 @@ class SyncService {
             await dbLocal.lancamentosHoras.bulkPut(lancsSalvar);
           }
         }
-        return;
-      }
-
-      // Fallback: se a tabela SQL ainda não foi criada (PGRST205), busca o backup JSON no Storage
-      if (errFunc && (errFunc.code === 'PGRST205' || errFunc.code === '42P01')) {
-        const caminho = `${unidade.toLowerCase()}/banco_horas/banco_horas_dados.json`;
-        const { data: blobJson, error: errDown } = await supabase.storage
-          .from('relatorios')
-          .download(caminho);
-
-        if (!errDown && blobJson) {
-          const texto = await blobJson.text();
-          const parsed = JSON.parse(texto);
-
-          if (Array.isArray(parsed.funcionarios)) {
-            const pendentesFunc = await dbLocal.funcionariosHoras
-              .where('unidade')
-              .equals(unidade)
-              .and(f => f.sync_status === 'pending')
-              .toArray();
-            const idsFuncPendentes = new Set(pendentesFunc.map(f => String(f.id)));
-
-            const funcsSalvar: LocalFuncionarioHoras[] = parsed.funcionarios
-              .filter((f: any) => !idsFuncPendentes.has(String(f.id)))
-              .map((f: any) => ({
-                ...f,
-                sync_status: 'synced'
-              }));
-            if (funcsSalvar.length > 0) {
-              await dbLocal.funcionariosHoras.bulkPut(funcsSalvar);
-            }
-          }
-
-          if (Array.isArray(parsed.lancamentos)) {
-            const pendentesLanc = await dbLocal.lancamentosHoras
-              .where('unidade')
-              .equals(unidade)
-              .and(l => l.sync_status === 'pending')
-              .toArray();
-            const idsLancPendentes = new Set(pendentesLanc.map(l => String(l.id)));
-
-            const lancsSalvar: LocalLancamentoHoras[] = parsed.lancamentos
-              .filter((l: any) => !idsLancPendentes.has(String(l.id)))
-              .map((l: any) => ({
-                ...l,
-                sync_status: 'synced'
-              }));
-            if (lancsSalvar.length > 0) {
-              await dbLocal.lancamentosHoras.bulkPut(lancsSalvar);
-            }
-          }
-        }
+      } else if (errFunc && isErroDeRede(errFunc)) {
+        this.reportarStatusRede(false);
       }
     } catch (e) {
+      if (isErroDeRede(e)) {
+        this.reportarStatusRede(false);
+      }
       console.warn('Falha ao carregar Banco de Horas da nuvem (mantendo dados locais):', e);
     }
   }

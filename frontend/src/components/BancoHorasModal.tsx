@@ -25,7 +25,6 @@ import {
   type LocalLancamentoHoras
 } from '../db/localDb';
 import { syncService } from '../services/syncService';
-import { supabase } from '../supabaseClient';
 
 interface BancoHorasModalProps {
   aberto: boolean;
@@ -703,35 +702,6 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
     const nomeArquivo = apenasSelecionado && funcionarioSelecionado
       ? `Banco_Horas_${funcionarioSelecionado.nome.replace(/\s+/g, '_')}_${sufixoMes}.pdf`
       : `Relatorio_Banco_Horas_${unidade}_${sufixoMes}.pdf`;
-
-    // Salva backup em nuvem / fila local quando é o Relatório Geral
-    if (!apenasSelecionado) {
-      try {
-        const blobPdf = doc.output('blob');
-        const caminhoStorage = `${unidade.toLowerCase()}/banco_horas/${nomeArquivo}`;
-        let enviadoOnline = false;
-
-        if (navigator.onLine && syncService.getState().isOnline) {
-          const { error } = await supabase.storage
-            .from('relatorios')
-            .upload(caminhoStorage, blobPdf, { contentType: 'application/pdf', upsert: true });
-          if (!error) enviadoOnline = true;
-        }
-
-        if (!enviadoOnline) {
-          await dbLocal.storageQueue.add({
-            bucket: 'relatorios',
-            caminho: caminhoStorage,
-            blob: blobPdf,
-            contentType: 'application/pdf',
-            criado_em: new Date().toISOString()
-          });
-          await syncService.contarPendentes();
-        }
-      } catch (e) {
-        console.warn('Falha ao enfileirar cópia do PDF de Banco de Horas:', e);
-      }
-    }
 
     doc.save(nomeArquivo);
     notificar('Relatório de Banco de Horas gerado com sucesso!', 'sucesso');

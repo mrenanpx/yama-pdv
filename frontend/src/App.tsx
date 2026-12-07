@@ -5,7 +5,7 @@ import {
   UserCheck, List, Key, Lock, Trash2, 
   X, CheckCircle2, ArrowRight, LogOut, Search, Loader2, AlertCircle, Eye, EyeOff, FolderOpen,  TrendingUp, DollarSign, Receipt, PieChart, Users, ChevronLeft, ChevronRight, FileText, Download, Calendar,
   Banknote, QrCode, CreditCard, Calculator, FileSpreadsheet, Plus, Clock,
-  Wifi, WifiOff, RefreshCw
+  Wifi, WifiOff
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -824,34 +824,8 @@ export default function App() {
       setModalAberto(null);
       dispararToast('Caixa aberto com sucesso!', 'sucesso');
 
-      // 2. Tenta sincronizar com o Supabase em segundo plano sem travar o operador
-      void (async () => {
-        if (navigator.onLine && syncService.getState().isOnline) {
-          try {
-            const { error } = await supabase
-              .from("caixa_sessoes")
-              .insert([{
-                id: novoId,
-                unidade,
-                status: "ABERTO",
-                troco_inicial: valorTroco,
-                caixa_2_ativo: false,
-                aberto_em: agora
-              }]);
-
-            if (!error) {
-              await dbLocal.sessoes.update(novoId, { sync_status: 'synced' });
-              syncService.reportarStatusRede(true);
-              await syncService.contarPendentes();
-            } else {
-              syncService.reportarStatusRede(false);
-            }
-          } catch (e) {
-            console.warn("Abertura de caixa mantida na fila offline:", e);
-            syncService.reportarStatusRede(false);
-          }
-        }
-      })();
+      // 2. Sincroniza silenciosamente em segundo plano sem travar o operador
+      void syncService.sincronizar();
     } catch (err) {
       alert('Erro ao abrir caixa.');
     } finally {
@@ -1125,32 +1099,8 @@ export default function App() {
       await syncService.contarPendentes();
       await carregarStatusLocal(unidade);
 
-      // 2. Tenta sincronizar com o Supabase em segundo plano
-      void (async () => {
-        if (navigator.onLine && syncService.getState().isOnline) {
-          try {
-            const payloadUpdate = isIniciar
-              ? { caixa_2_ativo: true }
-              : { caixa_2_ativo: false, repasse_caixa_2: repasse };
-
-            const { error } = await supabase
-              .from("caixa_sessoes")
-              .update(payloadUpdate)
-              .eq("id", sessaoIdStr);
-
-            if (!error) {
-              await dbLocal.sessoes.update(sessaoIdStr, { sync_status: 'synced' });
-              syncService.reportarStatusRede(true);
-              await syncService.contarPendentes();
-            } else {
-              syncService.reportarStatusRede(false);
-            }
-          } catch (errTroca) {
-            console.warn("Troca de caixa mantida na fila offline:", errTroca);
-            syncService.reportarStatusRede(false);
-          }
-        }
-      })();
+      // 2. Sincroniza silenciosamente em segundo plano
+      void syncService.sincronizar();
     } catch (err) {
       alert('Erro na troca de caixa.');
       setModalAberto(null);
@@ -1290,43 +1240,8 @@ export default function App() {
       await syncService.contarPendentes();
       await carregarStatusLocal(unidade);
 
-      // 4. Envia para o Supabase em segundo plano sem travar o operador
-      void (async () => {
-        if (navigator.onLine && syncService.getState().isOnline) {
-          try {
-            const linhasInserir = novosRegistros.map(r => ({
-              id: r.id,
-              sessao_id: r.sessao_id,
-              unidade: r.unidade,
-              numero_sequencial: r.numero_sequencial,
-              setor: r.setor,
-              valor: r.valor,
-              quantidade: r.quantidade,
-              forma_pagto: r.forma_pagto,
-              observacao: r.observacao,
-              is_caixa_2: r.is_caixa_2,
-              criado_em: r.criado_em
-            }));
-
-            const { error } = await supabase.from("vendas").insert(linhasInserir);
-            if (!error) {
-              for (const r of novosRegistros) {
-                await dbLocal.vendas.update(r.id, { sync_status: 'synced', sync_action: undefined });
-              }
-              syncService.reportarStatusRede(true);
-              await syncService.contarPendentes();
-            } else {
-              console.warn("Falha ao enviar venda online, mantida na fila local:", error);
-              syncService.reportarStatusRede(false);
-              await syncService.contarPendentes();
-            }
-          } catch (syncErr) {
-            console.warn("Envio imediato ao Supabase falhou, mantendo na fila local:", syncErr);
-            syncService.reportarStatusRede(false);
-            await syncService.contarPendentes();
-          }
-        }
-      })();
+      // 4. Envia silenciosamente para o Supabase em segundo plano sem travar o operador
+      void syncService.sincronizar();
     } catch (err) {
       console.error('Erro ao registrar venda:', err);
       alert('Erro ao registrar venda.');
@@ -1359,29 +1274,8 @@ export default function App() {
       await syncService.contarPendentes();
       await carregarStatusLocal(unidade);
 
-      // 2. Tenta atualizar no Supabase em segundo plano
-      void (async () => {
-        if (navigator.onLine && syncService.getState().isOnline) {
-          try {
-            const { data: atualizadas, error } = await supabase
-              .from("vendas")
-              .update({ forma_pagto: "CANCELADO", observacao: motivo })
-              .eq("id", vendaId)
-              .select('id');
-
-            if (!error && atualizadas && atualizadas.length > 0) {
-              await dbLocal.vendas.update(vendaId, { sync_status: 'synced', sync_action: undefined });
-              syncService.reportarStatusRede(true);
-              await syncService.contarPendentes();
-            } else if (error) {
-              syncService.reportarStatusRede(false);
-            }
-          } catch (e) {
-            console.warn("Cancelamento mantido na fila local:", e);
-            syncService.reportarStatusRede(false);
-          }
-        }
-      })();
+      // 2. Sincroniza silenciosamente em segundo plano
+      void syncService.sincronizar();
     } catch (err) {
       alert('Erro ao excluir venda.');
     } finally {
@@ -1748,42 +1642,23 @@ export default function App() {
             </div>
           </div>
 
-          {/* INDICADOR DE CONEXÃO E SINCRONIZAÇÃO OFFLINE */}
+          {/* INDICADOR DE STATUS DE CONEXÃO (SINCRONIZAÇÃO OCULTA EM SEGUNDO PLANO) */}
           <div className="flex items-center gap-2 shrink-0">
             {!syncState.isOnline ? (
               <div 
                 className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 text-xs font-black shadow-2xs tracking-wide"
-                title="Sem conexão de internet. As vendas e registros estão sendo salvos com segurança no armazenamento local e serão enviados assim que a internet voltar."
+                title="Operando localmente sem internet. Todos os dados estão salvos com segurança e serão enviados automaticamente assim que a conexão voltar."
               >
                 <WifiOff className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
-                <span className="hidden md:inline">MODO OFFLINE</span>
-                {syncState.pendingCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-amber-200/80 text-[10px] text-amber-950 font-extrabold">{syncState.pendingCount} pendente{syncState.pendingCount > 1 ? 's' : ''}</span>
-                )}
+                <span className="hidden md:inline">OFFLINE</span>
               </div>
-            ) : syncState.isSyncing ? (
-              <div 
-                className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-800 text-xs font-black shadow-2xs tracking-wide"
-              >
-                <RefreshCw className="w-3.5 h-3.5 text-sky-600 animate-spin" />
-                <span className="hidden md:inline">SINCRONIZANDO...</span>
-              </div>
-            ) : syncState.pendingCount > 0 ? (
-              <button 
-                onClick={syncState.forcarSincronizacao}
-                title="Existem registros salvos localmente aguardando envio. Clique para sincronizar agora."
-                className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white text-xs font-black shadow-xs transition-all cursor-pointer active:scale-95"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>SINCRONIZAR ({syncState.pendingCount})</span>
-              </button>
             ) : (
               <div 
                 className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-800 text-xs font-black shadow-2xs tracking-wide"
-                title="Conectado ao servidor e com todos os dados sincronizados."
+                title="Sistema online com sincronização automática em segundo plano."
               >
                 <Wifi className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="hidden md:inline">ONLINE E SINCRONIZADO</span>
+                <span className="hidden md:inline">ONLINE</span>
               </div>
             )}
           </div>
