@@ -31,7 +31,6 @@ import {
 import { syncService } from '../services/syncService';
 import {
   criarConfigJornadaPadrao,
-  formatarNascimentoExibicao,
   horaParaMinutos,
   minutosParaHoraRelogio
 } from '../utils/pontoCalculator';
@@ -456,7 +455,7 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
     }
 
     if (nascLimpo && nascLimpo.length !== 6) {
-      notificar('A data de nascimento deve conter 6 dígitos (ex: 240889).', 'aviso');
+      notificar('A data de nascimento deve conter 6 dígitos (ex: 010120).', 'aviso');
       return;
     }
 
@@ -1154,15 +1153,9 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                         <div className="font-black text-xs text-slate-900 truncate">
                           {f.nome}
                         </div>
-                        {f.data_nascimento ? (
-                          <div className="text-[10px] font-semibold text-slate-400 mt-0.5">
-                            Ponto: {formatarNascimentoExibicao(f.data_nascimento)}
-                          </div>
-                        ) : (
-                          <div className="text-[10px] font-bold text-amber-600 mt-0.5">
-                            Sem data nasc. (editar)
-                          </div>
-                        )}
+                        <div className="text-[10px] font-medium text-slate-400 mt-0.5">
+                          Mês: {formatarMinutosHoras(r?.saldoMes || 0)}
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
@@ -1254,11 +1247,6 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                             >
                               <td className="p-3.5">
                                 <div className="font-black text-slate-900">{f.nome}</div>
-                                {f.data_nascimento && (
-                                  <div className="text-[10px] font-semibold text-slate-400">
-                                    Ponto: {formatarNascimentoExibicao(f.data_nascimento)}
-                                  </div>
-                                )}
                               </td>
                               <td className="p-3.5 text-center font-bold text-slate-600">
                                 {r.diasComRegistroMes}
@@ -1341,12 +1329,10 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                         type="button"
                         onClick={() => abrirModalEdicaoFuncionario(funcionarioSelecionado)}
                         className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-[10px] font-bold text-slate-600 hover:text-sky-700 transition cursor-pointer"
-                        title="Editar nome, data de nascimento (código do ponto) e horário"
+                        title="Editar nome e data de nascimento do funcionário"
                       >
                         <Pencil className="w-3 h-3" />
-                        {funcionarioSelecionado.data_nascimento
-                          ? `Ponto: ${formatarNascimentoExibicao(funcionarioSelecionado.data_nascimento)}`
-                          : 'Cadastrar Data Nasc.'}
+                        Editar
                       </button>
                     </div>
 
@@ -1885,7 +1871,7 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                     maxLength={6}
                     value={editNascimento}
                     onChange={e => setEditNascimento(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="Ex: 240889 (para 24/08/1989)"
+                    placeholder="Ex: 010120 (para 01/01/2000)"
                     className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl bg-slate-50 text-sm font-black tracking-widest text-slate-800 focus:outline-none focus:border-sky-500"
                   />
                   <p className="text-[10px] text-slate-400 font-medium mt-1.5">

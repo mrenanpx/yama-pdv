@@ -606,7 +606,7 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
                 2. Digite sua Data de Nascimento (6 dígitos)
               </span>
               <p className="text-[11px] font-medium text-slate-400 mb-5">
-                Use o teclado do computador (ex: <strong className="text-slate-600">240889</strong>) — o registro é automático
+                Use o teclado do computador (ex: <strong className="text-slate-600">010120</strong> — 01/01/2000) — o registro é automático
               </p>
 
               {/* Input real invisível focado automaticamente */}
