@@ -14,7 +14,9 @@ import {
   CheckCircle2,
   AlertCircle,
   RotateCcw,
-  Briefcase
+  Pencil,
+  Settings,
+  Lock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import jsPDF from 'jspdf';
@@ -22,9 +24,17 @@ import autoTable from 'jspdf-autotable';
 import {
   dbLocal,
   type LocalFuncionarioHoras,
-  type LocalLancamentoHoras
+  type LocalLancamentoHoras,
+  type LocalConfigJornada,
+  type LocalRegistroPonto
 } from '../db/localDb';
 import { syncService } from '../services/syncService';
+import {
+  criarConfigJornadaPadrao,
+  formatarNascimentoExibicao,
+  horaParaMinutos,
+  minutosParaHoraRelogio
+} from '../utils/pontoCalculator';
 
 interface BancoHorasModalProps {
   aberto: boolean;
@@ -98,12 +108,38 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
 
   const [funcionarios, setFuncionarios] = useState<LocalFuncionarioHoras[]>([]);
   const [lancamentos, setLancamentos] = useState<LocalLancamentoHoras[]>([]);
+  const [pontosUnidade, setPontosUnidade] = useState<LocalRegistroPonto[]>([]);
   const [funcionarioSelecionadoId, setFuncionarioSelecionadoId] = useState<string | null>(null);
 
   // Novo funcionário
   const [novoNome, setNovoNome] = useState('');
-  const [novoCargo, setNovoCargo] = useState('');
+  const [novoNascimento, setNovoNascimento] = useState('');
   const [mostrarFormNovoFunc, setMostrarFormNovoFunc] = useState(false);
+
+  // Edição de funcionário existente
+  const [funcionarioEditando, setFuncionarioEditando] = useState<LocalFuncionarioHoras | null>(null);
+  const [editNome, setEditNome] = useState('');
+  const [editNascimento, setEditNascimento] = useState('');
+  const [editEntradaSegSex, setEditEntradaSegSex] = useState('');
+  const [editEntradaSabado, setEditEntradaSabado] = useState('');
+
+  // Configuração de jornada da unidade (protegida por senha)
+  const [modalSenhaJornadaAberto, setModalSenhaJornadaAberto] = useState(false);
+  const [senhaJornadaInput, setSenhaJornadaInput] = useState('');
+  const [erroSenhaJornada, setErroSenhaJornada] = useState<string | null>(null);
+  const [modalConfigAberto, setModalConfigAberto] = useState(false);
+  const [configJornada, setConfigJornada] = useState<LocalConfigJornada>(() =>
+    criarConfigJornadaPadrao(unidade)
+  );
+  const [cfgEntradaSegSex, setCfgEntradaSegSex] = useState('09:00');
+  const [cfgCargaSegSexH, setCfgCargaSegSexH] = useState('8');
+  const [cfgCargaSegSexM, setCfgCargaSegSexM] = useState('0');
+  const [cfgAlmocoSegSexMin, setCfgAlmocoSegSexMin] = useState('60');
+  const [cfgEntradaSabado, setCfgEntradaSabado] = useState('09:00');
+  const [cfgCargaSabadoH, setCfgCargaSabadoH] = useState('5');
+  const [cfgCargaSabadoM, setCfgCargaSabadoM] = useState('0');
+  const [cfgAlmocoSabadoMin, setCfgAlmocoSabadoMin] = useState('0');
+  const [cfgToleranciaMin, setCfgToleranciaMin] = useState('5');
 
   // Confirmações
   const [funcionarioParaRemover, setFuncionarioParaRemover] = useState<LocalFuncionarioHoras | null>(null);
@@ -155,8 +191,18 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
         .and(l => !l.excluido)
         .sortBy('data');
 
+      const pts = await dbLocal.registrosPonto
+        .where('unidade')
+        .equals(unidade)
+        .toArray();
+
+      const cfgSalva = await dbLocal.configJornada.get(unidade);
+      const cfg = cfgSalva || criarConfigJornadaPadrao(unidade);
+
       setFuncionarios(funcs);
       setLancamentos(lancs);
+      setPontosUnidade(pts);
+      setConfigJornada(cfg);
 
       setFuncionarioSelecionadoId(atual => {
         if (atual && funcs.some(f => f.id === atual)) return atual;
@@ -190,12 +236,16 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (funcionarioParaRemover) {
+        if (funcionarioEditando) {
+          setFuncionarioEditando(null);
+        } else if (modalSenhaJornadaAberto) {
+          setModalSenhaJornadaAberto(false);
+        } else if (modalConfigAberto) {
+          setModalConfigAberto(false);
+        } else if (funcionarioParaRemover) {
           setFuncionarioParaRemover(null);
         } else if (confirmarQuitacao) {
           setConfirmarQuitacao(false);
-        } else if (diaSelecionadoIso) {
-          setDiaSelecionadoIso(null);
         } else {
           onFechar();
         }
@@ -203,7 +253,7 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [aberto, funcionarioParaRemover, confirmarQuitacao, diaSelecionadoIso, onFechar]);
+  }, [aberto, funcionarioEditando, modalSenhaJornadaAberto, modalConfigAberto, funcionarioParaRemover, confirmarQuitacao, onFechar]);
 
   const funcionarioSelecionado = useMemo(
     () => funcionarios.find(f => f.id === funcionarioSelecionadoId) || null,
@@ -339,8 +389,15 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
   const handleAdicionarFuncionario = async (e: React.FormEvent) => {
     e.preventDefault();
     const nomeLimpo = novoNome.trim().toUpperCase();
+    const nascLimpo = novoNascimento.replace(/\D/g, '').slice(0, 6);
+
     if (!nomeLimpo) {
       notificar('Informe o nome do funcionário.', 'aviso');
+      return;
+    }
+
+    if (nascLimpo && nascLimpo.length !== 6) {
+      notificar('A data de nascimento deve ter 6 dígitos (DDMMAA).', 'aviso');
       return;
     }
 
@@ -349,11 +406,17 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
       return;
     }
 
+    if (nascLimpo && funcionarios.some(f => (f.data_nascimento || '') === nascLimpo)) {
+      notificar('Já existe outro funcionário com essa data de nascimento.', 'aviso');
+      return;
+    }
+
     const novoRegistro: LocalFuncionarioHoras = {
       id: crypto.randomUUID(),
       unidade,
       nome: nomeLimpo,
-      cargo: novoCargo.trim().toUpperCase(),
+      cargo: '',
+      data_nascimento: nascLimpo,
       ativo: true,
       criado_em: new Date().toISOString(),
       sync_status: 'pending'
@@ -361,12 +424,143 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
 
     await dbLocal.funcionariosHoras.put(novoRegistro);
     setNovoNome('');
-    setNovoCargo('');
+    setNovoNascimento('');
     setMostrarFormNovoFunc(false);
     await carregarDadosLocais();
     setFuncionarioSelecionadoId(novoRegistro.id);
     setAbaAtiva('calendario');
     notificar(`Funcionário ${nomeLimpo} adicionado!`, 'sucesso');
+
+    await syncService.contarPendentes();
+    void syncService.sincronizar();
+  };
+
+  const abrirModalEdicaoFuncionario = (func: LocalFuncionarioHoras) => {
+    setFuncionarioEditando(func);
+    setEditNome(func.nome);
+    setEditNascimento((func.data_nascimento || '').replace(/\D/g, '').slice(0, 6));
+    setEditEntradaSegSex(func.entrada_seg_sex || '');
+    setEditEntradaSabado(func.entrada_sabado || '');
+  };
+
+  const handleSalvarEdicaoFuncionario = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!funcionarioEditando) return;
+
+    const nomeLimpo = editNome.trim().toUpperCase();
+    const nascLimpo = editNascimento.replace(/\D/g, '').slice(0, 6);
+
+    if (!nomeLimpo) {
+      notificar('O nome do funcionário é obrigatório.', 'aviso');
+      return;
+    }
+
+    if (nascLimpo && nascLimpo.length !== 6) {
+      notificar('A data de nascimento deve conter 6 dígitos (ex: 240889).', 'aviso');
+      return;
+    }
+
+    if (
+      funcionarios.some(
+        f => f.id !== funcionarioEditando.id && f.nome.toUpperCase() === nomeLimpo
+      )
+    ) {
+      notificar('Já existe outro funcionário com este nome.', 'aviso');
+      return;
+    }
+
+    if (
+      nascLimpo &&
+      funcionarios.some(
+        f => f.id !== funcionarioEditando.id && (f.data_nascimento || '') === nascLimpo
+      )
+    ) {
+      notificar('Já existe outro funcionário usando este código de nascimento.', 'aviso');
+      return;
+    }
+
+    await dbLocal.funcionariosHoras.update(funcionarioEditando.id, {
+      nome: nomeLimpo,
+      cargo: '',
+      data_nascimento: nascLimpo,
+      entrada_seg_sex: editEntradaSegSex.trim(),
+      entrada_sabado: editEntradaSabado.trim(),
+      sync_status: 'pending'
+    });
+
+    setFuncionarioEditando(null);
+    await carregarDadosLocais();
+    notificar(`Dados de ${nomeLimpo} atualizados!`, 'sucesso');
+
+    await syncService.contarPendentes();
+    void syncService.sincronizar();
+  };
+
+  const solicitarSenhaJornada = () => {
+    setSenhaJornadaInput('');
+    setErroSenhaJornada(null);
+    setModalSenhaJornadaAberto(true);
+  };
+
+  const handleConfirmarSenhaJornada = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (senhaJornadaInput.trim() === '100418') {
+      setModalSenhaJornadaAberto(false);
+      setSenhaJornadaInput('');
+      setErroSenhaJornada(null);
+      abrirModalConfigJornada();
+    } else {
+      setErroSenhaJornada('Senha incorreta. Tente novamente.');
+      setSenhaJornadaInput('');
+    }
+  };
+
+  const abrirModalConfigJornada = () => {
+    setCfgEntradaSegSex(configJornada.entrada_seg_sex || '09:00');
+    setCfgCargaSegSexH(String(Math.floor((configJornada.carga_seg_sex_min ?? 480) / 60)));
+    setCfgCargaSegSexM(String((configJornada.carga_seg_sex_min ?? 480) % 60));
+    setCfgAlmocoSegSexMin(String(configJornada.almoco_seg_sex_min ?? 60));
+
+    setCfgEntradaSabado(configJornada.entrada_sabado || '09:00');
+    setCfgCargaSabadoH(String(Math.floor((configJornada.carga_sabado_min ?? 300) / 60)));
+    setCfgCargaSabadoM(String((configJornada.carga_sabado_min ?? 300) % 60));
+    setCfgAlmocoSabadoMin(String(configJornada.almoco_sabado_min ?? 0));
+
+    setCfgToleranciaMin(String(configJornada.tolerancia_min ?? 5));
+    setModalConfigAberto(true);
+  };
+
+  const handleSalvarConfigJornada = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cargaSegSexMin =
+      Math.max(0, parseInt(cfgCargaSegSexH, 10) || 0) * 60 +
+      Math.max(0, parseInt(cfgCargaSegSexM, 10) || 0);
+    const almocoSegSexMin = Math.max(0, parseInt(cfgAlmocoSegSexMin, 10) || 0);
+
+    const cargaSabadoMin =
+      Math.max(0, parseInt(cfgCargaSabadoH, 10) || 0) * 60 +
+      Math.max(0, parseInt(cfgCargaSabadoM, 10) || 0);
+    const almocoSabadoMin = Math.max(0, parseInt(cfgAlmocoSabadoMin, 10) || 0);
+
+    const toleranciaMin = Math.max(0, parseInt(cfgToleranciaMin, 10) || 0);
+
+    const novaCfg: LocalConfigJornada = {
+      unidade,
+      entrada_seg_sex: cfgEntradaSegSex || '09:00',
+      carga_seg_sex_min: cargaSegSexMin,
+      almoco_seg_sex_min: almocoSegSexMin,
+      entrada_sabado: cfgEntradaSabado || '09:00',
+      carga_sabado_min: cargaSabadoMin,
+      almoco_sabado_min: almocoSabadoMin,
+      tolerancia_min: toleranciaMin,
+      atualizado_em: new Date().toISOString(),
+      sync_status: 'pending'
+    };
+
+    await dbLocal.configJornada.put(novaCfg);
+    setModalConfigAberto(false);
+    await carregarDadosLocais();
+    notificar('Configuração de jornada atualizada!', 'sucesso');
 
     await syncService.contarPendentes();
     void syncService.sincronizar();
@@ -536,7 +730,7 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
           : 'ZERADO';
 
       return [
-        f.cargo ? `${f.nome} (${f.cargo})` : f.nome,
+        f.nome,
         r.positivasMes > 0 ? `+${formatarMinutosHoras(r.positivasMes, false)}` : '00:00',
         r.negativasMes > 0 ? `-${formatarMinutosHoras(r.negativasMes, false)}` : '00:00',
         formatarMinutosHoras(r.saldoAnterior),
@@ -713,6 +907,15 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
     ? lancamentosPorDiaFunc[diaSelecionadoIso] || []
     : [];
 
+  const pontoDoDiaSelecionado = useMemo(() => {
+    if (!funcionarioSelecionado || !diaSelecionadoIso) return null;
+    return (
+      pontosUnidade.find(
+        p => p.funcionario_id === funcionarioSelecionado.id && p.data === diaSelecionadoIso
+      ) || null
+    );
+  }, [pontosUnidade, funcionarioSelecionado, diaSelecionadoIso]);
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -812,6 +1015,17 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
 
             <button
               type="button"
+              onClick={solicitarSenhaJornada}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-extrabold transition cursor-pointer shadow-2xs whitespace-nowrap"
+              title="Configurar carga horária, almoço e minutos de tolerância (Requer senha)"
+            >
+              <Lock className="w-3 h-3 text-slate-400" />
+              <Settings className="w-3.5 h-3.5 text-sky-600" />
+              Jornada
+            </button>
+
+            <button
+              type="button"
               onClick={() => gerarRelatorioPdf(false)}
               className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-black uppercase tracking-wider shadow-md shadow-emerald-600/20 transition cursor-pointer active:scale-95 whitespace-nowrap"
             >
@@ -869,9 +1083,11 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                     <div className="flex gap-2">
                       <input
                         type="text"
-                        value={novoCargo}
-                        onChange={e => setNovoCargo(e.target.value)}
-                        placeholder="Função (opcional)"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={novoNascimento}
+                        onChange={e => setNovoNascimento(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="Nasc. DDMMAA (6 díg.)"
                         className="flex-1 px-3 py-2 border border-slate-300 rounded-xl bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-sky-500"
                       />
                       <button
@@ -926,7 +1142,6 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                       key={f.id}
                       onClick={() => {
                         setFuncionarioSelecionadoId(f.id);
-                        setDiaSelecionadoIso(null);
                         setAbaAtiva('calendario');
                       }}
                       className={`group flex items-center justify-between p-3 rounded-2xl border transition-all cursor-pointer ${
@@ -939,25 +1154,35 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                         <div className="font-black text-xs text-slate-900 truncate">
                           {f.nome}
                         </div>
-                        {f.cargo ? (
-                          <div className="flex items-center gap-1 text-[10px] font-semibold text-slate-400 truncate mt-0.5">
-                            <Briefcase className="w-2.5 h-2.5 shrink-0" />
-                            <span className="truncate">{f.cargo}</span>
+                        {f.data_nascimento ? (
+                          <div className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                            Ponto: {formatarNascimentoExibicao(f.data_nascimento)}
                           </div>
                         ) : (
-                          <div className="text-[10px] font-medium text-slate-400 mt-0.5">
-                            Mês: {formatarMinutosHoras(r?.saldoMes || 0)}
+                          <div className="text-[10px] font-bold text-amber-600 mt-0.5">
+                            Sem data nasc. (editar)
                           </div>
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
                         <span
                           className={`px-2 py-0.5 rounded-lg border text-[11px] font-black ${badgeClass}`}
                           title="Saldo acumulado no Banco de Horas"
                         >
                           {formatarMinutosHoras(saldoFinal)}
                         </span>
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            abrirModalEdicaoFuncionario(f);
+                          }}
+                          title={`Editar dados de ${f.nome}`}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 hover:bg-sky-50 transition cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={e => {
@@ -1029,8 +1254,10 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                             >
                               <td className="p-3.5">
                                 <div className="font-black text-slate-900">{f.nome}</div>
-                                {f.cargo && (
-                                  <div className="text-[10px] font-semibold text-slate-400">{f.cargo}</div>
+                                {f.data_nascimento && (
+                                  <div className="text-[10px] font-semibold text-slate-400">
+                                    Ponto: {formatarNascimentoExibicao(f.data_nascimento)}
+                                  </div>
                                 )}
                               </td>
                               <td className="p-3.5 text-center font-bold text-slate-600">
@@ -1110,11 +1337,17 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                       <h4 className="text-base font-black text-slate-900 tracking-tight">
                         {funcionarioSelecionado.nome}
                       </h4>
-                      {funcionarioSelecionado.cargo && (
-                        <span className="px-2.5 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
-                          {funcionarioSelecionado.cargo}
-                        </span>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => abrirModalEdicaoFuncionario(funcionarioSelecionado)}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-[10px] font-bold text-slate-600 hover:text-sky-700 transition cursor-pointer"
+                        title="Editar nome, data de nascimento (código do ponto) e horário"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        {funcionarioSelecionado.data_nascimento
+                          ? `Ponto: ${formatarNascimentoExibicao(funcionarioSelecionado.data_nascimento)}`
+                          : 'Cadastrar Data Nasc.'}
+                      </button>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1446,6 +1679,19 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
 
                       {/* LISTA DOS LANÇAMENTOS JÁ REGISTRADOS NESTE DIA */}
                       <div className="flex-1 flex flex-col overflow-hidden border-t border-slate-200 pt-3">
+                        {pontoDoDiaSelecionado && (
+                          <div className="mb-2.5 p-2.5 rounded-xl bg-sky-50/70 border border-sky-200/80 text-[11px]">
+                            <div className="font-black text-sky-800 uppercase text-[9px] tracking-wider mb-1">
+                              Batidas de Ponto deste Dia
+                            </div>
+                            <div className="grid grid-cols-2 gap-1 text-slate-700 font-bold">
+                              <span>Entrada: {pontoDoDiaSelecionado.entrada || '--:--'}</span>
+                              <span>Saída: {pontoDoDiaSelecionado.saida || '--:--'}</span>
+                              <span>Saí. Alm: {pontoDoDiaSelecionado.saida_almoco || '--:--'}</span>
+                              <span>Vol. Alm: {pontoDoDiaSelecionado.volta_almoco || '--:--'}</span>
+                            </div>
+                          </div>
+                        )}
                         <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-2">
                           Registros deste dia ({lancamentosDoDiaSelecionado.length})
                         </span>
@@ -1578,6 +1824,373 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                   </button>
                 </div>
               </div>
+            </motion.div>
+          )}
+
+          {/* MODAL INTERNO DE EDIÇÃO DE FUNCIONÁRIO (NOME + DATA DE NASCIMENTO + TURNO OPCIONAL) */}
+          {funcionarioEditando && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-slate-950/50 backdrop-blur-xs z-30 flex items-center justify-center p-4"
+            >
+              <form
+                onSubmit={handleSalvarEdicaoFuncionario}
+                className="bg-white border border-slate-200 p-6 rounded-3xl w-[420px] shadow-2xl space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">
+                      <Pencil className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-base font-black text-slate-900">
+                        Editar Funcionário
+                      </h4>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase">
+                        Dados de Cadastro e Ponto
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFuncionarioEditando(null)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
+                    Nome do Funcionário *
+                  </label>
+                  <input
+                    type="text"
+                    value={editNome}
+                    onChange={e => setEditNome(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl bg-slate-50 text-xs font-bold text-slate-800 focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1.5">
+                    Data de Nascimento — 6 Dígitos (DDMMAA) *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={editNascimento}
+                    onChange={e => setEditNascimento(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="Ex: 240889 (para 24/08/1989)"
+                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl bg-slate-50 text-sm font-black tracking-widest text-slate-800 focus:outline-none focus:border-sky-500"
+                  />
+                  <p className="text-[10px] text-slate-400 font-medium mt-1.5">
+                    Este código de 6 dígitos será digitado pelo funcionário no Registro de Ponto.
+                  </p>
+                </div>
+
+                <div className="flex gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setFuncionarioEditando(null)}
+                    className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs uppercase cursor-pointer transition"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-xs uppercase cursor-pointer transition shadow-sm"
+                  >
+                    Salvar Alterações
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          )}
+
+          {/* MODAL INTERNO DE CONFIGURAÇÃO DE JORNADA E TOLERÂNCIA */}
+          {modalConfigAberto && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-slate-950/50 backdrop-blur-xs z-30 flex items-center justify-center p-4"
+            >
+              <form
+                onSubmit={handleSalvarConfigJornada}
+                className="bg-white border border-slate-200 p-6 rounded-3xl w-[480px] shadow-2xl space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">
+                      <Settings className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-base font-black text-slate-900">
+                        Configurar Jornada e Tolerância
+                      </h4>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase">
+                        Unidade {unidade} · Regras do Registro de Ponto
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setModalConfigAberto(false)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* SEGUNDA A SEXTA */}
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-slate-800 uppercase tracking-wide">
+                      Segunda a Sexta-feira
+                    </span>
+                    <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">
+                      Saída prevista:{' '}
+                      {minutosParaHoraRelogio(
+                        horaParaMinutos(cfgEntradaSegSex || '09:00') +
+                          (parseInt(cfgCargaSegSexH, 10) || 0) * 60 +
+                          (parseInt(cfgCargaSegSexM, 10) || 0) +
+                          (parseInt(cfgAlmocoSegSexMin, 10) || 0)
+                      )}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        Entrada
+                      </label>
+                      <input
+                        type="time"
+                        value={cfgEntradaSegSex}
+                        onChange={e => setCfgEntradaSegSex(e.target.value)}
+                        className="w-full px-2.5 py-2 border border-slate-300 rounded-xl bg-white text-xs font-black text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        Carga (H)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={24}
+                        value={cfgCargaSegSexH}
+                        onChange={e => setCfgCargaSegSexH(e.target.value)}
+                        className="w-full px-2.5 py-2 border border-slate-300 rounded-xl bg-white text-xs font-black text-center text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        Carga (Min)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={59}
+                        value={cfgCargaSegSexM}
+                        onChange={e => setCfgCargaSegSexM(e.target.value)}
+                        className="w-full px-2.5 py-2 border border-slate-300 rounded-xl bg-white text-xs font-black text-center text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        Almoço (Min)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={240}
+                        value={cfgAlmocoSegSexMin}
+                        onChange={e => setCfgAlmocoSegSexMin(e.target.value)}
+                        className="w-full px-2.5 py-2 border border-slate-300 rounded-xl bg-white text-xs font-black text-center text-slate-800"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* SÁBADO */}
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-slate-800 uppercase tracking-wide">
+                      Sábado
+                    </span>
+                    <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">
+                      Saída prevista:{' '}
+                      {minutosParaHoraRelogio(
+                        horaParaMinutos(cfgEntradaSabado || '09:00') +
+                          (parseInt(cfgCargaSabadoH, 10) || 0) * 60 +
+                          (parseInt(cfgCargaSabadoM, 10) || 0) +
+                          (parseInt(cfgAlmocoSabadoMin, 10) || 0)
+                      )}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        Entrada
+                      </label>
+                      <input
+                        type="time"
+                        value={cfgEntradaSabado}
+                        onChange={e => setCfgEntradaSabado(e.target.value)}
+                        className="w-full px-2.5 py-2 border border-slate-300 rounded-xl bg-white text-xs font-black text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        Carga (H)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={24}
+                        value={cfgCargaSabadoH}
+                        onChange={e => setCfgCargaSabadoH(e.target.value)}
+                        className="w-full px-2.5 py-2 border border-slate-300 rounded-xl bg-white text-xs font-black text-center text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        Carga (Min)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={59}
+                        value={cfgCargaSabadoM}
+                        onChange={e => setCfgCargaSabadoM(e.target.value)}
+                        className="w-full px-2.5 py-2 border border-slate-300 rounded-xl bg-white text-xs font-black text-center text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        Almoço (Min)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={240}
+                        value={cfgAlmocoSabadoMin}
+                        onChange={e => setCfgAlmocoSabadoMin(e.target.value)}
+                        className="w-full px-2.5 py-2 border border-slate-300 rounded-xl bg-white text-xs font-black text-center text-slate-800"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* TOLERÂNCIA */}
+                <div className="flex items-center justify-between p-3.5 rounded-2xl bg-amber-50/60 border border-amber-200/80">
+                  <div className="pr-3">
+                    <span className="text-xs font-black text-amber-900 block">
+                      Tolerância por Batida (± minutos)
+                    </span>
+                    <span className="text-[10px] font-semibold text-amber-700">
+                      Ex: com 5 min, bater entre 08:55 e 09:05 registra como 09:00.
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={cfgToleranciaMin}
+                    onChange={e => setCfgToleranciaMin(e.target.value)}
+                    className="w-20 px-3 py-2 border border-amber-300 rounded-xl bg-white text-sm font-black text-center text-slate-800 shrink-0"
+                  />
+                </div>
+
+                <div className="flex gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setModalConfigAberto(false)}
+                    className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs uppercase cursor-pointer transition"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs uppercase cursor-pointer transition shadow-sm"
+                  >
+                    Salvar Jornada
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          )}
+
+          {/* MODAL INTERNO DE SENHA PARA ACESSAR CONFIGURAÇÃO DE JORNADA */}
+          {modalSenhaJornadaAberto && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-slate-950/55 backdrop-blur-xs z-30 flex items-center justify-center p-4"
+            >
+              <form
+                onSubmit={handleConfirmarSenhaJornada}
+                className="bg-white border border-slate-200 p-6 rounded-3xl w-[360px] text-center shadow-2xl space-y-4"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-sky-50 border border-sky-200/80 text-sky-600 mx-auto flex items-center justify-center">
+                  <Lock className="w-6 h-6" />
+                </div>
+
+                <div>
+                  <h4 className="text-base font-black text-slate-900">
+                    Acesso Restrito — Jornada
+                  </h4>
+                  <p className="text-xs font-medium text-slate-500 mt-1">
+                    Digite a senha de autorização para editar a carga horária e tolerância:
+                  </p>
+                </div>
+
+                <div>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoFocus
+                    value={senhaJornadaInput}
+                    onChange={e => {
+                      setSenhaJornadaInput(e.target.value);
+                      if (erroSenhaJornada) setErroSenhaJornada(null);
+                    }}
+                    placeholder="••••••"
+                    className="w-full px-4 py-3 border border-slate-300 rounded-xl bg-slate-50 text-center text-lg font-black tracking-[0.35em] text-slate-800 focus:outline-none focus:border-sky-500"
+                  />
+                  {erroSenhaJornada && (
+                    <p className="text-[11px] font-bold text-rose-600 mt-2">
+                      {erroSenhaJornada}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalSenhaJornadaAberto(false);
+                      setSenhaJornadaInput('');
+                      setErroSenhaJornada(null);
+                    }}
+                    className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs uppercase cursor-pointer transition"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-xs uppercase cursor-pointer transition shadow-sm"
+                  >
+                    Liberar
+                  </button>
+                </div>
+              </form>
             </motion.div>
           )}
         </AnimatePresence>

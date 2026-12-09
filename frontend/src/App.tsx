@@ -5,7 +5,7 @@ import {
   UserCheck, List, Key, Lock, Trash2, 
   X, CheckCircle2, ArrowRight, LogOut, Search, Loader2, AlertCircle, Eye, EyeOff, FolderOpen,  TrendingUp, DollarSign, Receipt, PieChart, Users, ChevronLeft, ChevronRight, FileText, Download, Calendar,
   Banknote, QrCode, CreditCard, Calculator, FileSpreadsheet, Plus, Clock,
-  Wifi, WifiOff
+  Wifi, WifiOff, Fingerprint
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -16,6 +16,7 @@ import { dbLocal, type LocalVenda } from './db/localDb';
 import { syncService } from './services/syncService';
 import { useSyncStatus } from './hooks/useSyncStatus';
 import { BancoHorasModal } from './components/BancoHorasModal';
+import { RegistroPontoModal } from './components/RegistroPontoModal';
 
 const SETORES = [
   { id: 'MATERIAIS', label: 'MATERIAL', icon: Scissors, shortcut: 'F1' },
@@ -179,6 +180,7 @@ export default function App() {
   const inputPrecoRef = useRef<HTMLInputElement>(null);
   const inputTrocoRef = useRef<HTMLInputElement>(null);
   const inputObsRetiradaRef = useRef<HTMLInputElement>(null);
+  const abrindoCaixaRef = useRef<boolean>(false);
   const totalCarrinho = carrinho.reduce((acc, item) => acc + item.valor * item.qtd, 0);
 
   useEffect(() => {
@@ -257,7 +259,12 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && modalAberto !== 'calculadora' && modalAberto !== 'banco_horas') {
+      if (
+        e.key === 'Escape' &&
+        modalAberto !== 'calculadora' &&
+        modalAberto !== 'banco_horas' &&
+        modalAberto !== 'registro_ponto'
+      ) {
         if (vendaParaCancelar) {
           setVendaParaCancelar(null);
         } else if (modalAberto) {
@@ -802,8 +809,47 @@ export default function App() {
   };
 
   const handleAbrirCaixa = async () => {
+    if (abrindoCaixaRef.current) return;
+    abrindoCaixaRef.current = true;
     setCarregando(true);
     try {
+      // Verifica se já existe uma sessão ABERTA localmente para evitar duplicidade
+      const sessoesAbertasLocal = await dbLocal.sessoes
+        .where("unidade")
+        .equals(unidade)
+        .and(s => s.status === "ABERTO")
+        .toArray();
+
+      if (sessoesAbertasLocal.length > 0) {
+        await carregarStatusLocal(unidade);
+        setModalAberto(null);
+        dispararToast('O caixa desta unidade já está aberto.', 'aviso');
+        return;
+      }
+
+      // Se online, verifica também se outro terminal já abriu sessão na nuvem
+      if (navigator.onLine && syncService.getState().isOnline) {
+        try {
+          const { data: abertasNuvem } = await supabase
+            .from("caixa_sessoes")
+            .select("*")
+            .eq("unidade", unidade)
+            .eq("status", "ABERTO")
+            .order("aberto_em", { ascending: false })
+            .limit(1);
+
+          if (abertasNuvem && abertasNuvem.length > 0) {
+            await syncService.cacheSessao(abertasNuvem[0]);
+            await carregarStatusLocal(unidade);
+            setModalAberto(null);
+            dispararToast('Caixa sincronizado — já estava aberto.', 'aviso');
+            return;
+          }
+        } catch {
+          // Segue fluxo offline caso a checagem de rede falhe
+        }
+      }
+
       const valorTroco = parseFloat(trocoInput.replace(',', '.')) || 0;
       const novoId = crypto.randomUUID();
       const agora = new Date().toISOString();
@@ -830,6 +876,7 @@ export default function App() {
       alert('Erro ao abrir caixa.');
     } finally {
       setCarregando(false);
+      abrindoCaixaRef.current = false;
     }
   };
 
@@ -1547,12 +1594,29 @@ export default function App() {
             )}
           </div>
 
+          <div className="my-2 border-t border-slate-200" />
+
+          <div className="relative group/tip">
+            <button 
+              onClick={() => setModalAberto('registro_ponto')} 
+              className="w-full flex items-center gap-3.5 px-3.5 py-3 rounded-xl hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 font-bold text-xs transition-all cursor-pointer group/btn"
+            >
+              <Fingerprint className="w-5 h-5 text-emerald-600 shrink-0 group-hover/btn:scale-140 transition-transform" />
+              {sidebarExpandida && <span className="truncate">Registro de Ponto</span>}
+            </button>
+            {!sidebarExpandida && (
+              <div className="absolute left-full ml-3 top-1/2 -translate-y-1/2 bg-slate-900 text-white text-[10px] font-bold px-3 py-1.5 rounded-lg shadow-xl opacity-0 group-hover/tip:opacity-100 pointer-events-none transition whitespace-nowrap z-50 border border-slate-700">
+                Registro de Ponto
+              </div>
+            )}
+          </div>
+
           <div className="relative group/tip">
             <button 
               onClick={() => setModalAberto('banco_horas')} 
-              className="w-full flex items-center gap-3.5 px-3.5 py-3 rounded-xl hover:bg-purple-50 text-slate-600 hover:text-purple-700 font-bold text-xs transition-all cursor-pointer group/btn"
+              className="w-full flex items-center gap-3.5 px-3.5 py-3 rounded-xl hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 font-bold text-xs transition-all cursor-pointer group/btn"
             >
-              <Clock className="w-5 h-5 text-purple-600 shrink-0 group-hover/btn:scale-140 transition-transform" />
+              <Clock className="w-5 h-5 text-emerald-600 shrink-0 group-hover/btn:scale-140 transition-transform" />
               {sidebarExpandida && <span className="truncate">Banco de Horas</span>}
             </button>
             {!sidebarExpandida && (
@@ -1927,6 +1991,14 @@ export default function App() {
 
         {/* MODAIS */}
         <AnimatePresence>
+          {modalAberto === 'registro_ponto' && (
+            <RegistroPontoModal
+              aberto={true}
+              onFechar={() => setModalAberto(null)}
+              unidade={unidade}
+              dispararToast={dispararToast}
+            />
+          )}
           {modalAberto === 'banco_horas' && (
             <BancoHorasModal
               aberto={true}
@@ -1936,7 +2008,7 @@ export default function App() {
               dispararToast={dispararToast}
             />
           )}
-          {modalAberto && modalAberto !== 'banco_horas' && (
+          {modalAberto && modalAberto !== 'banco_horas' && modalAberto !== 'registro_ponto' && (
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}

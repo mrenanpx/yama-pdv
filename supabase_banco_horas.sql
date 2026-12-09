@@ -1,7 +1,7 @@
 -- ============================================================================
--- YAMA PRINT PDV — TABELAS DO CONTROLE DE BANCO DE HORAS
--- Execute este script no "SQL Editor" do painel do Supabase para habilitar
--- o armazenamento relacional em nuvem dos funcionários e lançamentos de horas.
+-- YAMA PRINT PDV — TABELAS DO CONTROLE DE BANCO DE HORAS E REGISTRO DE PONTO
+-- Execute este script no "SQL Editor" do painel do Supabase.
+-- Seguro para rodar novamente: atualiza tabelas existentes sem apagar dados!
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS public.banco_horas_funcionarios (
@@ -9,9 +9,27 @@ CREATE TABLE IF NOT EXISTS public.banco_horas_funcionarios (
   unidade TEXT NOT NULL,
   nome TEXT NOT NULL,
   cargo TEXT DEFAULT '',
+  data_nascimento TEXT DEFAULT '',
+  entrada_seg_sex TEXT DEFAULT '',
+  entrada_sabado TEXT DEFAULT '',
   ativo BOOLEAN NOT NULL DEFAULT TRUE,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Garante colunas novas caso a tabela já tenha sido criada anteriormente
+ALTER TABLE public.banco_horas_funcionarios
+  ADD COLUMN IF NOT EXISTS data_nascimento TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS entrada_seg_sex TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS entrada_sabado TEXT DEFAULT '';
+
+-- Migra e limpa automaticamente dados temporários salvos na coluna cargo antes da criação das colunas novas
+UPDATE public.banco_horas_funcionarios
+SET
+  data_nascimento = COALESCE(NULLIF(data_nascimento, ''), (cargo::jsonb ->> 'dn')),
+  entrada_seg_sex = COALESCE(NULLIF(entrada_seg_sex, ''), (cargo::jsonb ->> 'e1')),
+  entrada_sabado  = COALESCE(NULLIF(entrada_sabado, ''),  (cargo::jsonb ->> 'e2')),
+  cargo = ''
+WHERE cargo LIKE '{"dn":%';
 
 CREATE INDEX IF NOT EXISTS idx_bh_funcionarios_unidade
   ON public.banco_horas_funcionarios (unidade, ativo);
@@ -34,9 +52,43 @@ CREATE INDEX IF NOT EXISTS idx_bh_lancamentos_unidade_data
 CREATE INDEX IF NOT EXISTS idx_bh_lancamentos_funcionario
   ON public.banco_horas_lancamentos (funcionario_id);
 
--- Habilita RLS com acesso para a aplicação (seguindo o padrão de caixa_sessoes e vendas)
+-- Configuração de Jornada e Tolerância por Unidade
+CREATE TABLE IF NOT EXISTS public.banco_horas_config (
+  unidade TEXT PRIMARY KEY,
+  entrada_seg_sex TEXT NOT NULL DEFAULT '09:00',
+  carga_seg_sex_min INTEGER NOT NULL DEFAULT 480,
+  almoco_seg_sex_min INTEGER NOT NULL DEFAULT 60,
+  entrada_sabado TEXT NOT NULL DEFAULT '09:00',
+  carga_sabado_min INTEGER NOT NULL DEFAULT 300,
+  almoco_sabado_min INTEGER NOT NULL DEFAULT 0,
+  tolerancia_min INTEGER NOT NULL DEFAULT 5,
+  atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Registros Diários de Batidas de Ponto
+CREATE TABLE IF NOT EXISTS public.banco_horas_ponto (
+  id TEXT PRIMARY KEY,
+  funcionario_id UUID NOT NULL REFERENCES public.banco_horas_funcionarios(id) ON DELETE CASCADE,
+  unidade TEXT NOT NULL,
+  data DATE NOT NULL,
+  entrada TEXT,
+  saida_almoco TEXT,
+  volta_almoco TEXT,
+  saida TEXT,
+  lancamento_id UUID,
+  saldo_minutos INTEGER,
+  sem_almoco_modo TEXT,
+  atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_bh_ponto_unidade_data
+  ON public.banco_horas_ponto (unidade, data);
+
+-- Habilita RLS com acesso para a aplicação
 ALTER TABLE public.banco_horas_funcionarios ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.banco_horas_lancamentos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.banco_horas_config ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.banco_horas_ponto ENABLE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN
@@ -46,9 +98,7 @@ BEGIN
   ) THEN
     CREATE POLICY "Acesso total banco_horas_funcionarios"
       ON public.banco_horas_funcionarios
-      FOR ALL
-      USING (true)
-      WITH CHECK (true);
+      FOR ALL USING (true) WITH CHECK (true);
   END IF;
 
   IF NOT EXISTS (
@@ -57,9 +107,25 @@ BEGIN
   ) THEN
     CREATE POLICY "Acesso total banco_horas_lancamentos"
       ON public.banco_horas_lancamentos
-      FOR ALL
-      USING (true)
-      WITH CHECK (true);
+      FOR ALL USING (true) WITH CHECK (true);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE tablename = 'banco_horas_config' AND policyname = 'Acesso total banco_horas_config'
+  ) THEN
+    CREATE POLICY "Acesso total banco_horas_config"
+      ON public.banco_horas_config
+      FOR ALL USING (true) WITH CHECK (true);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE tablename = 'banco_horas_ponto' AND policyname = 'Acesso total banco_horas_ponto'
+  ) THEN
+    CREATE POLICY "Acesso total banco_horas_ponto"
+      ON public.banco_horas_ponto
+      FOR ALL USING (true) WITH CHECK (true);
   END IF;
 END $$;
 
