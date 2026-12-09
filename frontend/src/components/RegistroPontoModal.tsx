@@ -502,66 +502,96 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
       {/* CARD PRINCIPAL: REGISTRO DE PONTO (TAMANHO FIXO E PROPORCIONAL) */}
       <motion.div
         initial={{ scale: 0.96, opacity: 0, y: 12 }}
-        animate={{ scale: 1, opacity: 1, y: 0 }}
+        animate={
+          ultimoFeedback?.tipo === 'erro'
+            ? { scale: 1, opacity: 1, y: 0, x: [0, -8, 8, -5, 5, 0] }
+            : { scale: 1, opacity: 1, y: 0, x: 0 }
+        }
         exit={{ scale: 0.96, opacity: 0, y: 12 }}
-        transition={{ duration: 0.2, ease: 'easeOut' }}
+        transition={{ duration: ultimoFeedback?.tipo === 'erro' ? 0.35 : 0.2, ease: 'easeOut' }}
         onClick={e => {
           e.stopPropagation();
           focarInput();
         }}
-        className="bg-white border border-slate-200 rounded-3xl w-[490px] max-w-[95vw] max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative shrink-0"
+        className={`bg-white rounded-3xl w-[490px] max-w-[95vw] max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative shrink-0 transition-all duration-200 ${
+          ultimoFeedback?.tipo === 'erro'
+            ? 'border-2 border-rose-500 ring-4 ring-rose-500/35 shadow-rose-500/20'
+            : 'border border-slate-200'
+        }`}
       >
         {/* CABEÇALHO COM RELÓGIO EM TEMPO REAL */}
-        <div className="px-6 py-4 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-400 flex items-center justify-center">
+        {/* CABEÇALHO LIMPO E BEM ACOMODADO */}
+        <div className="px-6 py-4 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-400 flex items-center justify-center shrink-0">
               <Clock className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h3 className="text-base font-black tracking-tight leading-tight">
                 Registro de Ponto
               </h3>
-              <p className="text-[11px] font-semibold text-slate-400">
-                Unidade {unidade} · {dataExtenso}
+              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider truncate mt-0.5">
+                Unidade {unidade}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="px-3.5 py-1.5 rounded-xl bg-slate-800/90 border border-slate-700 font-mono text-lg font-black text-emerald-300 tracking-wider shadow-inner">
-              {relogioFormatado}
-            </div>
-            <button
-              type="button"
-              onClick={onFechar}
-              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-              title="Fechar"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onFechar}
+            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer shrink-0"
+            title="Fechar"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
         {/* CORPO PRINCIPAL DO REGISTRO DE PONTO */}
         <div className="p-6 flex flex-col gap-5 overflow-y-auto">
-            {/* 1. SELETORES DE TIPO DE BATIDA */}
-            <div>
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-2.5">
-                1. Selecione o Tipo de Batida
+            {/* RELÓGIO GRANDE EM DESTAQUE (PLUS JAKARTA SANS + TABULAR NUMS) */}
+            <div className="flex flex-col items-center justify-center py-3.5 px-5 rounded-2xl bg-slate-50/90 border border-slate-200/80 shadow-2xs">
+              <div className="flex items-center gap-2 mb-1">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                </span>
+                <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">
+                  Horário Atual
+                </span>
+              </div>
+              <div className="font-sans tabular-nums text-5xl font-extrabold text-slate-900 tracking-tight leading-none">
+                {relogioFormatado}
+              </div>
+              <span className="text-xs font-bold text-slate-500 mt-1.5">
+                {dataExtenso}
               </span>
-              <div className="grid grid-cols-2 gap-3">
+            </div>
+
+            {/* 1. SELETOR DESLIZANTE DE TIPO DE BATIDA */}
+            <div>
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-2">
+                1. Tipo de Entrada
+              </span>
+              <div className="relative grid grid-cols-2 p-1.5 rounded-2xl bg-slate-100 border border-slate-200/90 shadow-inner">
                 <button
                   type="button"
                   onClick={() => {
                     setSeletor('ENTRADA_SAIDA');
                     focarInput();
                   }}
-                  className={`py-4 px-4 rounded-2xl border-2 flex items-center justify-center gap-2.5 font-black text-xs uppercase tracking-wider transition-all cursor-pointer ${
+                  className={`relative z-10 py-3 px-4 rounded-xl flex items-center justify-center gap-2 font-black text-xs uppercase tracking-wider transition-colors cursor-pointer ${
                     seletor === 'ENTRADA_SAIDA'
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg shadow-emerald-600/25 ring-4 ring-emerald-500/15'
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-emerald-50/50 hover:border-emerald-300'
+                      ? 'text-white'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
+                  {seletor === 'ENTRADA_SAIDA' && (
+                    <motion.div
+                      layoutId="pontoSeletorPill"
+                      transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                      className="absolute inset-0 rounded-xl bg-emerald-600 shadow-md shadow-emerald-600/25 -z-10"
+                    />
+                  )}
                   <LogIn className="w-4 h-4 shrink-0" />
                   <span>Entrada / Saída</span>
                 </button>
@@ -579,14 +609,21 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
                       ? 'Todos os funcionários ativos hoje já concluíram o almoço. Utilize Entrada / Saída.'
                       : 'Registrar saída ou volta do almoço'
                   }
-                  className={`py-4 px-4 rounded-2xl border-2 flex items-center justify-center gap-2.5 font-black text-xs uppercase tracking-wider transition-all ${
+                  className={`relative z-10 py-3 px-4 rounded-xl flex items-center justify-center gap-2 font-black text-xs uppercase tracking-wider transition-colors ${
                     almocoBloqueado
-                      ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-70'
+                      ? 'text-slate-400 cursor-not-allowed opacity-65'
                       : seletor === 'ALMOCO'
-                      ? 'bg-amber-500 text-white border-amber-500 shadow-lg shadow-amber-500/25 ring-4 ring-amber-500/15 cursor-pointer'
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-amber-50/60 hover:border-amber-300 cursor-pointer'
+                      ? 'text-white cursor-pointer'
+                      : 'text-slate-600 hover:text-slate-900 cursor-pointer'
                   }`}
                 >
+                  {seletor === 'ALMOCO' && !almocoBloqueado && (
+                    <motion.div
+                      layoutId="pontoSeletorPill"
+                      transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                      className="absolute inset-0 rounded-xl bg-amber-500 shadow-md shadow-amber-500/25 -z-10"
+                    />
+                  )}
                   {almocoBloqueado ? (
                     <Lock className="w-4 h-4 shrink-0" />
                   ) : (
@@ -600,7 +637,11 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
             {/* 2. CAMPO DINÂMICO DE 6 DÍGITOS (TECLADO FÍSICO) */}
             <div
               onClick={() => focarInput()}
-              className="bg-gradient-to-b from-slate-50 to-slate-100/70 border border-slate-200/90 rounded-3xl p-6 text-center relative cursor-text shadow-inner"
+              className={`rounded-3xl p-6 text-center relative cursor-text shadow-inner transition-colors duration-200 ${
+                ultimoFeedback?.tipo === 'erro' && codigoInput.length === 0
+                  ? 'bg-rose-50/70 border border-rose-300'
+                  : 'bg-gradient-to-b from-slate-50 to-slate-100/70 border border-slate-200/90'
+              }`}
             >
               <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 block mb-1.5">
                 2. Digite sua Data de Nascimento (6 dígitos)
@@ -653,20 +694,6 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
                   );
                 })}
               </div>
-
-              {codigoInput.length > 0 && (
-                <button
-                  type="button"
-                  onClick={e => {
-                    e.stopPropagation();
-                    setCodigoInput('');
-                    focarInput();
-                  }}
-                  className="mt-4 inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-[10px] font-extrabold uppercase text-slate-500 hover:text-rose-600 transition cursor-pointer"
-                >
-                  Limpar dígitos
-                </button>
-              )}
             </div>
 
             {/* FEEDBACK IMEDIATO DO REGISTRO */}

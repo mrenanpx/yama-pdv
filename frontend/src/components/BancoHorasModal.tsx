@@ -1552,31 +1552,45 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                       </div>
 
                       <form onSubmit={handleAdicionarLancamentoDia} className="space-y-3 mb-4">
-                        {/* SELETOR POSITIVA / NEGATIVA */}
-                        <div className="grid grid-cols-2 gap-2">
+                        {/* SELETOR DESLIZANTE POSITIVA / NEGATIVA */}
+                        <div className="relative grid grid-cols-2 p-1 rounded-2xl bg-slate-200/70 border border-slate-200/90 shadow-inner">
                           <button
                             type="button"
                             onClick={() => setTipoLancamento('POSITIVA')}
-                            className={`py-2.5 px-3 rounded-xl border text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                            className={`relative z-10 py-2.5 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                               tipoLancamento === 'POSITIVA'
-                                ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm ring-2 ring-emerald-500/20'
-                                : 'bg-white text-slate-600 border-slate-200 hover:bg-emerald-50/50'
+                                ? 'text-white'
+                                : 'text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            <Plus className="w-3.5 h-3.5" />
-                            Positivas
+                            {tipoLancamento === 'POSITIVA' && (
+                              <motion.div
+                                layoutId="bancoHorasTipoPill"
+                                transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                                className="absolute inset-0 rounded-xl bg-emerald-600 shadow-md shadow-emerald-600/25 -z-10"
+                              />
+                            )}
+                            <Plus className="w-3.5 h-3.5 shrink-0" />
+                            <span>Positivas</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => setTipoLancamento('NEGATIVA')}
-                            className={`py-2.5 px-3 rounded-xl border text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                            className={`relative z-10 py-2.5 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                               tipoLancamento === 'NEGATIVA'
-                                ? 'bg-rose-600 text-white border-rose-700 shadow-sm ring-2 ring-rose-500/20'
-                                : 'bg-white text-slate-600 border-slate-200 hover:bg-rose-50/50'
+                                ? 'text-white'
+                                : 'text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            <Minus className="w-3.5 h-3.5" />
-                            Negativas
+                            {tipoLancamento === 'NEGATIVA' && (
+                              <motion.div
+                                layoutId="bancoHorasTipoPill"
+                                transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                                className="absolute inset-0 rounded-xl bg-rose-600 shadow-md shadow-rose-600/25 -z-10"
+                              />
+                            )}
+                            <Minus className="w-3.5 h-3.5 shrink-0" />
+                            <span>Negativas</span>
                           </button>
                         </div>
 
