@@ -37,13 +37,25 @@ function isErroDeRede(err: any): boolean {
 
 // Helpers para compatibilidade caso as colunas novas de banco_horas_funcionarios ainda não tenham sido criadas no Supabase
 function serializarMetaNoCargo(func: LocalFuncionarioHoras): string {
-  if (!func.data_nascimento && !func.entrada_seg_sex && !func.entrada_sabado) {
+  const temJornada =
+    func.carga_seg_sex_min !== undefined ||
+    func.almoco_seg_sex_min !== undefined ||
+    func.carga_sabado_min !== undefined ||
+    func.almoco_sabado_min !== undefined ||
+    func.tolerancia_min !== undefined;
+
+  if (!func.data_nascimento && !func.entrada_seg_sex && !func.entrada_sabado && !temJornada) {
     return func.cargo || '';
   }
   return JSON.stringify({
     dn: func.data_nascimento || '',
     e1: func.entrada_seg_sex || '',
-    e2: func.entrada_sabado || ''
+    e2: func.entrada_sabado || '',
+    ...(func.carga_seg_sex_min !== undefined ? { cs: func.carga_seg_sex_min } : {}),
+    ...(func.almoco_seg_sex_min !== undefined ? { as: func.almoco_seg_sex_min } : {}),
+    ...(func.carga_sabado_min !== undefined ? { csab: func.carga_sabado_min } : {}),
+    ...(func.almoco_sabado_min !== undefined ? { asab: func.almoco_sabado_min } : {}),
+    ...(func.tolerancia_min !== undefined ? { tol: func.tolerancia_min } : {})
   });
 }
 
@@ -51,11 +63,21 @@ function extrairMetaDoFuncionarioNuvem(f: any): {
   data_nascimento: string;
   entrada_seg_sex: string;
   entrada_sabado: string;
+  carga_seg_sex_min?: number;
+  almoco_seg_sex_min?: number;
+  carga_sabado_min?: number;
+  almoco_sabado_min?: number;
+  tolerancia_min?: number;
   cargo: string;
 } {
   let dn = f.data_nascimento || '';
   let e1 = f.entrada_seg_sex || '';
   let e2 = f.entrada_sabado || '';
+  let cs: number | undefined = f.carga_seg_sex_min ?? undefined;
+  let asMin: number | undefined = f.almoco_seg_sex_min ?? undefined;
+  let csab: number | undefined = f.carga_sabado_min ?? undefined;
+  let asab: number | undefined = f.almoco_sabado_min ?? undefined;
+  let tol: number | undefined = f.tolerancia_min ?? undefined;
   let cargo = f.cargo || '';
 
   if (typeof cargo === 'string' && cargo.startsWith('{"dn":')) {
@@ -64,6 +86,11 @@ function extrairMetaDoFuncionarioNuvem(f: any): {
       if (!dn && parsed.dn) dn = String(parsed.dn);
       if (!e1 && parsed.e1) e1 = String(parsed.e1);
       if (!e2 && parsed.e2) e2 = String(parsed.e2);
+      if (cs === undefined && parsed.cs !== undefined) cs = Number(parsed.cs);
+      if (asMin === undefined && parsed.as !== undefined) asMin = Number(parsed.as);
+      if (csab === undefined && parsed.csab !== undefined) csab = Number(parsed.csab);
+      if (asab === undefined && parsed.asab !== undefined) asab = Number(parsed.asab);
+      if (tol === undefined && parsed.tol !== undefined) tol = Number(parsed.tol);
       cargo = '';
     } catch {
       // Ignora JSON inválido
@@ -74,6 +101,11 @@ function extrairMetaDoFuncionarioNuvem(f: any): {
     data_nascimento: dn,
     entrada_seg_sex: e1,
     entrada_sabado: e2,
+    carga_seg_sex_min: cs,
+    almoco_seg_sex_min: asMin,
+    carga_sabado_min: csab,
+    almoco_sabado_min: asab,
+    tolerancia_min: tol,
     cargo
   };
 }
@@ -491,6 +523,11 @@ class SyncService {
                 data_nascimento: func.data_nascimento || '',
                 entrada_seg_sex: func.entrada_seg_sex || '',
                 entrada_sabado: func.entrada_sabado || '',
+                carga_seg_sex_min: func.carga_seg_sex_min ?? null,
+                almoco_seg_sex_min: func.almoco_seg_sex_min ?? null,
+                carga_sabado_min: func.carga_sabado_min ?? null,
+                almoco_sabado_min: func.almoco_sabado_min ?? null,
+                tolerancia_min: func.tolerancia_min ?? null,
                 ativo: func.ativo,
                 criado_em: func.criado_em
               };
@@ -717,6 +754,11 @@ class SyncService {
               data_nascimento: meta.data_nascimento,
               entrada_seg_sex: meta.entrada_seg_sex,
               entrada_sabado: meta.entrada_sabado,
+              carga_seg_sex_min: meta.carga_seg_sex_min,
+              almoco_seg_sex_min: meta.almoco_seg_sex_min,
+              carga_sabado_min: meta.carga_sabado_min,
+              almoco_sabado_min: meta.almoco_sabado_min,
+              tolerancia_min: meta.tolerancia_min,
               ativo: f.ativo !== false,
               criado_em: f.criado_em || new Date().toISOString(),
               sync_status: 'synced'

@@ -51,7 +51,10 @@ export function obterJornadaDoDia(
 ): InfoJornadaDia {
   const [ano, mes, dia] = dataIso.split('-').map(Number);
   const diaSemana = new Date(ano, (mes || 1) - 1, dia || 1).getDay();
-  const toleranciaMin = Math.max(0, Number(config.tolerancia_min ?? 5));
+  const toleranciaMin = Math.max(
+    0,
+    Number(funcionario?.tolerancia_min ?? config.tolerancia_min ?? 5)
+  );
 
   if (diaSemana === 0) {
     return {
@@ -69,8 +72,12 @@ export function obterJornadaDoDia(
   if (diaSemana === 6) {
     const entStr = (funcionario?.entrada_sabado || '').trim() || config.entrada_sabado || '09:00';
     const entradaPrevistaMin = horaParaMinutos(entStr);
-    const cargaPrevistaMin = Number(config.carga_sabado_min ?? 300);
-    const almocoPrevistoMin = Number(config.almoco_sabado_min ?? 0);
+    const cargaPrevistaMin = Number(
+      funcionario?.carga_sabado_min ?? config.carga_sabado_min ?? 300
+    );
+    const almocoPrevistoMin = Number(
+      funcionario?.almoco_sabado_min ?? config.almoco_sabado_min ?? 0
+    );
     const saidaPrevistaMin = entradaPrevistaMin + cargaPrevistaMin + almocoPrevistoMin;
 
     return {
@@ -87,8 +94,12 @@ export function obterJornadaDoDia(
 
   const entStr = (funcionario?.entrada_seg_sex || '').trim() || config.entrada_seg_sex || '09:00';
   const entradaPrevistaMin = horaParaMinutos(entStr);
-  const cargaPrevistaMin = Number(config.carga_seg_sex_min ?? 480);
-  const almocoPrevistoMin = Number(config.almoco_seg_sex_min ?? 60);
+  const cargaPrevistaMin = Number(
+    funcionario?.carga_seg_sex_min ?? config.carga_seg_sex_min ?? 480
+  );
+  const almocoPrevistoMin = Number(
+    funcionario?.almoco_seg_sex_min ?? config.almoco_seg_sex_min ?? 60
+  );
   const saidaPrevistaMin = entradaPrevistaMin + cargaPrevistaMin + almocoPrevistoMin;
 
   return {

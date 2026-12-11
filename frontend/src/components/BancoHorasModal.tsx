@@ -127,6 +127,7 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
   const [senhaJornadaInput, setSenhaJornadaInput] = useState('');
   const [erroSenhaJornada, setErroSenhaJornada] = useState<string | null>(null);
   const [modalConfigAberto, setModalConfigAberto] = useState(false);
+  const [cfgAlvoId, setCfgAlvoId] = useState<string>('PADRAO_UNIDADE');
   const [configJornada, setConfigJornada] = useState<LocalConfigJornada>(() =>
     criarConfigJornadaPadrao(unidade)
   );
@@ -514,18 +515,39 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
     }
   };
 
+  const carregarCamposJornadaParaAlvo = (alvoId: string) => {
+    const func = funcionarios.find(f => f.id === alvoId);
+    const entSegSex = (func?.entrada_seg_sex || '').trim() || configJornada.entrada_seg_sex || '09:00';
+    const cargaSegSex = func?.carga_seg_sex_min ?? configJornada.carga_seg_sex_min ?? 480;
+    const almocoSegSex = func?.almoco_seg_sex_min ?? configJornada.almoco_seg_sex_min ?? 60;
+
+    const entSabado = (func?.entrada_sabado || '').trim() || configJornada.entrada_sabado || '09:00';
+    const cargaSabado = func?.carga_sabado_min ?? configJornada.carga_sabado_min ?? 300;
+    const almocoSabado = func?.almoco_sabado_min ?? configJornada.almoco_sabado_min ?? 0;
+
+    const tol = func?.tolerancia_min ?? configJornada.tolerancia_min ?? 5;
+
+    setCfgEntradaSegSex(entSegSex);
+    setCfgCargaSegSexH(String(Math.floor(cargaSegSex / 60)));
+    setCfgCargaSegSexM(String(cargaSegSex % 60));
+    setCfgAlmocoSegSexMin(String(almocoSegSex));
+
+    setCfgEntradaSabado(entSabado);
+    setCfgCargaSabadoH(String(Math.floor(cargaSabado / 60)));
+    setCfgCargaSabadoM(String(cargaSabado % 60));
+    setCfgAlmocoSabadoMin(String(almocoSabado));
+
+    setCfgToleranciaMin(String(tol));
+  };
+
   const abrirModalConfigJornada = () => {
-    setCfgEntradaSegSex(configJornada.entrada_seg_sex || '09:00');
-    setCfgCargaSegSexH(String(Math.floor((configJornada.carga_seg_sex_min ?? 480) / 60)));
-    setCfgCargaSegSexM(String((configJornada.carga_seg_sex_min ?? 480) % 60));
-    setCfgAlmocoSegSexMin(String(configJornada.almoco_seg_sex_min ?? 60));
+    const alvoInicial =
+      funcionarioSelecionadoId && funcionarios.some(f => f.id === funcionarioSelecionadoId)
+        ? funcionarioSelecionadoId
+        : funcionarios[0]?.id || 'PADRAO_UNIDADE';
 
-    setCfgEntradaSabado(configJornada.entrada_sabado || '09:00');
-    setCfgCargaSabadoH(String(Math.floor((configJornada.carga_sabado_min ?? 300) / 60)));
-    setCfgCargaSabadoM(String((configJornada.carga_sabado_min ?? 300) % 60));
-    setCfgAlmocoSabadoMin(String(configJornada.almoco_sabado_min ?? 0));
-
-    setCfgToleranciaMin(String(configJornada.tolerancia_min ?? 5));
+    setCfgAlvoId(alvoInicial);
+    carregarCamposJornadaParaAlvo(alvoInicial);
     setModalConfigAberto(true);
   };
 
@@ -543,23 +565,44 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
 
     const toleranciaMin = Math.max(0, parseInt(cfgToleranciaMin, 10) || 0);
 
-    const novaCfg: LocalConfigJornada = {
-      unidade,
-      entrada_seg_sex: cfgEntradaSegSex || '09:00',
-      carga_seg_sex_min: cargaSegSexMin,
-      almoco_seg_sex_min: almocoSegSexMin,
-      entrada_sabado: cfgEntradaSabado || '09:00',
-      carga_sabado_min: cargaSabadoMin,
-      almoco_sabado_min: almocoSabadoMin,
-      tolerancia_min: toleranciaMin,
-      atualizado_em: new Date().toISOString(),
-      sync_status: 'pending'
-    };
+    if (cfgAlvoId === 'PADRAO_UNIDADE') {
+      const novaCfg: LocalConfigJornada = {
+        unidade,
+        entrada_seg_sex: cfgEntradaSegSex || '09:00',
+        carga_seg_sex_min: cargaSegSexMin,
+        almoco_seg_sex_min: almocoSegSexMin,
+        entrada_sabado: cfgEntradaSabado || '09:00',
+        carga_sabado_min: cargaSabadoMin,
+        almoco_sabado_min: almocoSabadoMin,
+        tolerancia_min: toleranciaMin,
+        atualizado_em: new Date().toISOString(),
+        sync_status: 'pending'
+      };
 
-    await dbLocal.configJornada.put(novaCfg);
-    setModalConfigAberto(false);
-    await carregarDadosLocais();
-    notificar('Configuração de jornada atualizada!', 'sucesso');
+      await dbLocal.configJornada.put(novaCfg);
+      setModalConfigAberto(false);
+      await carregarDadosLocais();
+      notificar(`Jornada padrão da unidade ${unidade} atualizada!`, 'sucesso');
+    } else {
+      const funcAlvo = funcionarios.find(f => f.id === cfgAlvoId);
+      await dbLocal.funcionariosHoras.update(cfgAlvoId, {
+        entrada_seg_sex: cfgEntradaSegSex || '09:00',
+        carga_seg_sex_min: cargaSegSexMin,
+        almoco_seg_sex_min: almocoSegSexMin,
+        entrada_sabado: cfgEntradaSabado || '09:00',
+        carga_sabado_min: cargaSabadoMin,
+        almoco_sabado_min: almocoSabadoMin,
+        tolerancia_min: toleranciaMin,
+        sync_status: 'pending'
+      });
+
+      setModalConfigAberto(false);
+      await carregarDadosLocais();
+      notificar(
+        `Jornada de ${funcAlvo ? funcAlvo.nome : 'funcionário'} atualizada!`,
+        'sucesso'
+      );
+    }
 
     await syncService.contarPendentes();
     void syncService.sincronizar();
@@ -1945,6 +1988,32 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
                   >
                     <X className="w-4 h-4" />
                   </button>
+                </div>
+
+                {/* SELETOR DO FUNCIONÁRIO PARA CONFIGURAÇÃO INDIVIDUAL */}
+                <div>
+                  <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1.5">
+                    Funcionário para Configurar
+                  </label>
+                  <select
+                    value={cfgAlvoId}
+                    onChange={e => {
+                      const novoId = e.target.value;
+                      setCfgAlvoId(novoId);
+                      carregarCamposJornadaParaAlvo(novoId);
+                    }}
+                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl bg-slate-50 text-xs font-black text-slate-800 focus:outline-none focus:border-sky-500 cursor-pointer"
+                  >
+                    {funcionarios.map(f => (
+                      <option key={f.id} value={f.id}>
+                        {f.nome}
+                        {f.carga_seg_sex_min !== undefined ? ' · (Jornada Individual)' : ''}
+                      </option>
+                    ))}
+                    <option value="PADRAO_UNIDADE">
+                      Padrão da Loja ({unidade}) — Novos Funcionários
+                    </option>
+                  </select>
                 </div>
 
                 {/* SEGUNDA A SEXTA */}

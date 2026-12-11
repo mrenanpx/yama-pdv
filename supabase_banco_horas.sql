@@ -12,6 +12,11 @@ CREATE TABLE IF NOT EXISTS public.banco_horas_funcionarios (
   data_nascimento TEXT DEFAULT '',
   entrada_seg_sex TEXT DEFAULT '',
   entrada_sabado TEXT DEFAULT '',
+  carga_seg_sex_min INTEGER,
+  almoco_seg_sex_min INTEGER,
+  carga_sabado_min INTEGER,
+  almoco_sabado_min INTEGER,
+  tolerancia_min INTEGER,
   ativo BOOLEAN NOT NULL DEFAULT TRUE,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -20,7 +25,12 @@ CREATE TABLE IF NOT EXISTS public.banco_horas_funcionarios (
 ALTER TABLE public.banco_horas_funcionarios
   ADD COLUMN IF NOT EXISTS data_nascimento TEXT DEFAULT '',
   ADD COLUMN IF NOT EXISTS entrada_seg_sex TEXT DEFAULT '',
-  ADD COLUMN IF NOT EXISTS entrada_sabado TEXT DEFAULT '';
+  ADD COLUMN IF NOT EXISTS entrada_sabado TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS carga_seg_sex_min INTEGER,
+  ADD COLUMN IF NOT EXISTS almoco_seg_sex_min INTEGER,
+  ADD COLUMN IF NOT EXISTS carga_sabado_min INTEGER,
+  ADD COLUMN IF NOT EXISTS almoco_sabado_min INTEGER,
+  ADD COLUMN IF NOT EXISTS tolerancia_min INTEGER;
 
 -- Migra e limpa automaticamente dados temporários salvos na coluna cargo antes da criação das colunas novas
 UPDATE public.banco_horas_funcionarios

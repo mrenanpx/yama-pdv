@@ -45,6 +45,11 @@ export interface LocalFuncionarioHoras {
   data_nascimento?: string; // 6 dígitos DDMMAA (ex: '240889')
   entrada_seg_sex?: string; // HH:MM opcional (sobrescreve padrão da unidade)
   entrada_sabado?: string; // HH:MM opcional (sobrescreve padrão da unidade)
+  carga_seg_sex_min?: number;
+  almoco_seg_sex_min?: number;
+  carga_sabado_min?: number;
+  almoco_sabado_min?: number;
+  tolerancia_min?: number;
   ativo: boolean; // false quando removido
   criado_em: string;
   sync_status: 'synced' | 'pending';
