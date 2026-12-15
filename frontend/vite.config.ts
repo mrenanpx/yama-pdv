@@ -7,7 +7,18 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'icons.svg', 'logo-orc.png', 'icon-192.png', 'icon-512.png', 'icon/logo.svg', 'bg/bg.png'],
+      includeAssets: [
+        'favicon.svg',
+        'icons.svg',
+        'logo-orc.png',
+        'icon-192.png',
+        'icon-512.png',
+        'icon/logo.svg',
+        'bg/bg.png',
+        'manifest-ponto.json',
+        'manifest-ponto-mogi.json',
+        'manifest-ponto-suzano.json'
+      ],
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,ttf,woff,woff2}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024

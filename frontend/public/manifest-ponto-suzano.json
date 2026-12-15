@@ -1,0 +1,24 @@
+{
+  "id": "/?ponto=SUZANO",
+  "name": "Ponto - Yama Print Suzano",
+  "short_name": "Ponto Suzano",
+  "description": "Terminal de Registro de Ponto - Unidade Suzano",
+  "theme_color": "#0f172a",
+  "background_color": "#0f172a",
+  "display": "standalone",
+  "orientation": "any",
+  "scope": "/",
+  "start_url": "/?ponto=SUZANO",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

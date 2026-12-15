@@ -5,6 +5,26 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Yama Print - PDV</title>
+    <link id="app-manifest" rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        if (params.has('ponto')) {
+          var u = (params.get('ponto') || '').trim().toUpperCase();
+          var manifestLink = document.getElementById('app-manifest');
+          if (u === 'MOGI') {
+            if (manifestLink) manifestLink.setAttribute('href', '/manifest-ponto-mogi.json');
+            document.title = 'Ponto - Yama Print Mogi';
+          } else if (u === 'SUZANO') {
+            if (manifestLink) manifestLink.setAttribute('href', '/manifest-ponto-suzano.json');
+            document.title = 'Ponto - Yama Print Suzano';
+          } else {
+            if (manifestLink) manifestLink.setAttribute('href', '/manifest-ponto.json');
+            document.title = 'Ponto - Yama Print';
+          }
+        }
+      })();
+    </script>
     <!-- Fonte Plus Jakarta Sans Local -->
     <link rel="preload" href="/fonts/PlusJakartaSans-SemiBold.ttf" as="font" type="font/ttf" crossorigin>
     <link rel="preload" href="/fonts/PlusJakartaSans-Bold.ttf" as="font" type="font/ttf" crossorigin>
