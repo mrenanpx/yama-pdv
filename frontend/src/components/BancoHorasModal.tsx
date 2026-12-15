@@ -19,6 +19,7 @@ import {
   Lock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { supabase } from '../supabaseClient';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -226,8 +227,49 @@ export const BancoHorasModal: React.FC<BancoHorasModalProps> = ({
     };
 
     iniciar();
+
+    const atualizarDaNuvem = async () => {
+      await syncService.carregarBancoHorasNuvem(unidade);
+      if (ativo) {
+        await carregarDadosLocais();
+      }
+    };
+
+    const channel = supabase
+      .channel(`banco-horas-realtime-${unidade}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'banco_horas_ponto', filter: `unidade=eq.${unidade}` },
+        () => {
+          void atualizarDaNuvem();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'banco_horas_lancamentos', filter: `unidade=eq.${unidade}` },
+        () => {
+          void atualizarDaNuvem();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'banco_horas_funcionarios', filter: `unidade=eq.${unidade}` },
+        () => {
+          void atualizarDaNuvem();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'banco_horas_config', filter: `unidade=eq.${unidade}` },
+        () => {
+          void atualizarDaNuvem();
+        }
+      )
+      .subscribe();
+
     return () => {
       ativo = false;
+      void supabase.removeChannel(channel);
     };
   }, [aberto, unidade]);
 

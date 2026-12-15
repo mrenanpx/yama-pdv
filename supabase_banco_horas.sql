@@ -175,3 +175,15 @@ BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE public.banco_horas_lancamentos;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.banco_horas_config;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.banco_horas_ponto;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;

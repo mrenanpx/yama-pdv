@@ -20,6 +20,7 @@ import {
   type LocalLancamentoHoras
 } from '../db/localDb';
 import { syncService } from '../services/syncService';
+import { supabase } from '../supabaseClient';
 import {
   criarConfigJornadaPadrao,
   obterJornadaDoDia,
@@ -36,6 +37,7 @@ interface RegistroPontoModalProps {
     mensagem: string,
     tipo?: 'sucesso' | 'erro' | 'aviso' | 'retirada' | 'neutro'
   ) => void;
+  modoQuiosque?: boolean;
 }
 
 const DIAS_SEMANA_EXTENSO = [
@@ -52,7 +54,8 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
   aberto,
   onFechar,
   unidade,
-  dispararToast
+  dispararToast,
+  modoQuiosque = false
 }) => {
   const [agora, setAgora] = useState<Date>(() => new Date());
   const [seletor, setSeletor] = useState<'ENTRADA_SAIDA' | 'ALMOCO'>('ENTRADA_SAIDA');
@@ -166,6 +169,49 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
     void iniciar();
   }, [aberto, unidade]);
 
+  // Realtime: sincroniza batidas, funcionários e jornada automaticamente entre terminais
+  useEffect(() => {
+    if (!aberto || !unidade) return;
+    let ativo = true;
+
+    const atualizarDaNuvem = async () => {
+      await syncService.carregarBancoHorasNuvem(unidade);
+      if (ativo) {
+        await carregarDados();
+      }
+    };
+
+    const channel = supabase
+      .channel(`ponto-realtime-${unidade}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'banco_horas_ponto', filter: `unidade=eq.${unidade}` },
+        () => {
+          void atualizarDaNuvem();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'banco_horas_funcionarios', filter: `unidade=eq.${unidade}` },
+        () => {
+          void atualizarDaNuvem();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'banco_horas_config', filter: `unidade=eq.${unidade}` },
+        () => {
+          void atualizarDaNuvem();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      ativo = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [aberto, unidade]);
+
   useEffect(() => {
     if (!aberto) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -175,14 +221,14 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
           setAlertaSemAlmoco(null);
           setCodigoInput('');
           focarInput();
-        } else {
+        } else if (!modoQuiosque) {
           onFechar();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [aberto, alertaSemAlmoco, onFechar]);
+  }, [aberto, alertaSemAlmoco, onFechar, modoQuiosque]);
 
   const mostrarFeedback = (
     tipo: 'sucesso' | 'erro' | 'aviso',
@@ -497,7 +543,11 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.15 }}
       onClick={() => focarInput()}
-      className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center gap-4 p-4 select-none"
+      className={
+        modoQuiosque
+          ? 'relative z-10 flex items-center justify-center gap-4 p-4 select-none w-full'
+          : 'fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center gap-4 p-4 select-none'
+      }
     >
       {/* CARD PRINCIPAL: REGISTRO DE PONTO (TAMANHO FIXO E PROPORCIONAL) */}
       <motion.div
@@ -536,14 +586,16 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onFechar}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer shrink-0"
-            title="Fechar"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {!modoQuiosque && (
+            <button
+              type="button"
+              onClick={onFechar}
+              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer shrink-0"
+              title="Fechar"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
 
         {/* CORPO PRINCIPAL DO REGISTRO DE PONTO */}

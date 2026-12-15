@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   Scissors, Copy, Printer, Shield, BookOpen, Stamp, 
   Palette, Monitor, Package, CalendarCheck, PiggyBank,
@@ -88,6 +88,27 @@ const formatarCpfCnpj = (valor: string) => {
 };
 
 export default function App() {
+  const quiosqueParams = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    const hasPonto = params.has('ponto');
+    const rawUnidade = (params.get('ponto') || '').trim().toUpperCase();
+    const unidadeFixa = rawUnidade === 'MOGI' || rawUnidade === 'SUZANO' ? rawUnidade : null;
+    return { ativo: hasPonto, unidadeFixa };
+  }, []);
+
+  const [unidadeQuiosque, setUnidadeQuiosque] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const raw = (params.get('ponto') || '').trim().toUpperCase();
+    if (raw === 'MOGI' || raw === 'SUZANO') return raw;
+    return localStorage.getItem('yama_ponto_unidade') || 'MOGI';
+  });
+
+  useEffect(() => {
+    if (quiosqueParams.ativo) {
+      localStorage.setItem('yama_ponto_unidade', unidadeQuiosque);
+    }
+  }, [quiosqueParams.ativo, unidadeQuiosque]);
+
   const [logado, setLogado] = useState(false);
   const [usuario, setUsuario] = useState('loja-MOGI');
   const [senha, setSenha] = useState('');
@@ -1346,6 +1367,78 @@ export default function App() {
       .reduce((acc: number, curr: any) => acc + Number(curr.valor), 0);
     return { nome: s.label, faturamento: totalSetor };
   }).filter(item => item.faturamento > 0);
+
+  if (quiosqueParams.ativo) {
+    const unidadeTerminal = quiosqueParams.unidadeFixa || unidadeQuiosque;
+    return (
+      <div
+        className="relative min-h-screen flex flex-col items-center justify-between bg-cover bg-center select-none overflow-x-hidden"
+        style={{ backgroundImage: `url('/bg/bg.png')` }}
+      >
+        <div className="absolute inset-0 bg-slate-950/65 backdrop-blur-sm" />
+
+        {/* Barra superior minimalista do Terminal Quiosque */}
+        <header className="relative z-10 w-full max-w-5xl px-6 pt-5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 bg-white/10 backdrop-blur-md border border-white/15 px-4 py-2 rounded-2xl">
+            <img src="/icon/logo.svg" alt="Logo Yama" className="w-6 h-6 object-contain brightness-0 invert" />
+            <div className="leading-tight">
+              <span className="text-xs font-black text-white tracking-wider uppercase block">YAMA PRINT</span>
+              <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-widest block">
+                Terminal de Ponto • {unidadeTerminal}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {!quiosqueParams.unidadeFixa && (
+              <div className="flex items-center bg-slate-900/80 backdrop-blur-md border border-white/15 rounded-xl p-1 gap-1">
+                {(['MOGI', 'SUZANO'] as const).map(u => (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => setUnidadeQuiosque(u)}
+                    className={`px-3 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider transition cursor-pointer ${
+                      unidadeQuiosque === u
+                        ? 'bg-emerald-500 text-white shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {u}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider backdrop-blur-md ${
+                syncState.isOnline
+                  ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-300'
+                  : 'bg-rose-500/25 border-rose-400/40 text-rose-200'
+              }`}
+            >
+              {syncState.isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+              <span>{syncState.isOnline ? 'Online' : 'Offline'}</span>
+            </div>
+          </div>
+        </header>
+
+        {/* Área central com o Registro de Ponto fixo */}
+        <main className="relative z-10 w-full flex-1 flex items-center justify-center py-4">
+          <RegistroPontoModal
+            aberto={true}
+            onFechar={() => {}}
+            unidade={unidadeTerminal}
+            dispararToast={dispararToast}
+            modoQuiosque={true}
+          />
+        </main>
+
+        <footer className="relative z-10 pb-4 text-[11px] font-semibold text-slate-300/75 tracking-wide">
+          Modo Quiosque • Sincronização automática em tempo real
+        </footer>
+      </div>
+    );
+  }
 
   if (!logado) {
     return (
