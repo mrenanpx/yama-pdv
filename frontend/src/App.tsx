@@ -17,6 +17,11 @@ import { syncService } from './services/syncService';
 import { useSyncStatus } from './hooks/useSyncStatus';
 import { BancoHorasModal } from './components/BancoHorasModal';
 import { RegistroPontoModal } from './components/RegistroPontoModal';
+import {
+  buscarDadosRelatorioAnual,
+  gerarPdfRelatorioAnual,
+  type EscopoRelatorioAnual
+} from './services/relatorioAnualService';
 
 const SETORES = [
   { id: 'MATERIAIS', label: 'MATERIAL', icon: Scissors, shortcut: 'F1' },
@@ -392,6 +397,55 @@ export default function App() {
       }, 50);
     }
   }, [modalAberto]);
+
+  const [abaRegistros, setAbaRegistros] = useState<'diario' | 'anual'>('diario');
+  const [anoRelatorioAnual, setAnoRelatorioAnual] = useState<number>(() => new Date().getFullYear());
+  const [escopoRelatorioAnual, setEscopoRelatorioAnual] = useState<EscopoRelatorioAnual>(() =>
+    unidade === 'SUZANO' ? 'SUZANO' : 'MOGI'
+  );
+  const [anualDesbloqueado, setAnualDesbloqueado] = useState<boolean>(false);
+  const [senhaAnualInput, setSenhaAnualInput] = useState<string>('');
+  const [erroSenhaAnual, setErroSenhaAnual] = useState<boolean>(false);
+  const [gerandoRelatorioAnual, setGerandoRelatorioAnual] = useState<boolean>(false);
+  const [progressoRelatorioAnual, setProgressoRelatorioAnual] = useState<string>('');
+  const [erroRelatorioAnual, setErroRelatorioAnual] = useState<string | null>(null);
+
+  const desbloquearRelatorioAnual = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (senhaAnualInput.trim() === '100418') {
+      setAnualDesbloqueado(true);
+      setErroSenhaAnual(false);
+      setSenhaAnualInput('');
+    } else {
+      setErroSenhaAnual(true);
+    }
+  };
+
+  const handleGerarRelatorioAnual = async () => {
+    if (!navigator.onLine) {
+      setErroRelatorioAnual('É necessário estar conectado à internet para consultar o histórico anual no Supabase.');
+      return;
+    }
+    setGerandoRelatorioAnual(true);
+    setErroRelatorioAnual(null);
+    setProgressoRelatorioAnual('Iniciando consulta...');
+    try {
+      const dados = await buscarDadosRelatorioAnual(anoRelatorioAnual, escopoRelatorioAnual, msg => {
+        setProgressoRelatorioAnual(msg);
+      });
+      if (dados.totalSessoes === 0) {
+        setErroRelatorioAnual(`Nenhuma sessão encontrada para ${anoRelatorioAnual} (${escopoRelatorioAnual}).`);
+        return;
+      }
+      gerarPdfRelatorioAnual(dados);
+      dispararToast(`Relatório Anual ${anoRelatorioAnual} gerado!`, 'sucesso');
+    } catch (err: any) {
+      setErroRelatorioAnual(err?.message || 'Erro ao gerar relatório anual.');
+    } finally {
+      setGerandoRelatorioAnual(false);
+      setProgressoRelatorioAnual('');
+    }
+  };
 
   useEffect(() => {
     if (modalAberto === 'registros_storage' && dataSelecionadaResumo) {
@@ -1727,7 +1781,15 @@ export default function App() {
 
           <div className="relative group/tip">
             <button 
-              onClick={() => setModalAberto('registros_storage')} 
+              onClick={() => {
+                setAbaRegistros('diario');
+                setEscopoRelatorioAnual(unidade === 'SUZANO' ? 'SUZANO' : 'MOGI');
+                setAnualDesbloqueado(false);
+                setSenhaAnualInput('');
+                setErroSenhaAnual(false);
+                setErroRelatorioAnual(null);
+                setModalAberto('registros_storage');
+              }} 
               className="w-full flex items-center gap-3.5 px-3.5 py-3 rounded-xl hover:bg-purple-50 text-slate-600 hover:text-purple-700 font-bold text-xs transition-all cursor-pointer group/btn"
             >
               <FolderOpen className="w-5 h-5 text-purple-600 shrink-0 group-hover/btn:scale-140 transition-transform" />
@@ -2455,14 +2517,14 @@ export default function App() {
                   animate={{ scale: 1, opacity: 1, y: 0 }}
                   exit={{ scale: 0.95, opacity: 0, y: 10 }}
                   transition={{ duration: 0.2, ease: "easeOut" }}
-                  className="bg-white border border-slate-200 p-8 rounded-3xl w-[460px] flex flex-col shadow-2xl"
+                  className="bg-white border border-slate-200 p-8 rounded-3xl w-[490px] max-w-[95vw] flex flex-col shadow-2xl"
                 >
-                  <div className="flex items-center justify-between border-b pb-4 mb-5">
+                  <div className="flex items-center justify-between border-b pb-4 mb-4">
                     <div className="flex items-center gap-2.5">
                       <Calendar className="w-6 h-6 text-sky-600" />
                       <div>
-                        <h3 className="text-lg font-black text-slate-900 tracking-tight">Consultar Resumos</h3>
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Unidade: {unidade}</p>
+                        <h3 className="text-lg font-black text-slate-900 tracking-tight">Registros e Relatórios</h3>
+                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Unidade Atual: {unidade}</p>
                       </div>
                     </div>
                     <button onClick={() => setModalAberto(null)} className="p-2 text-slate-400 hover:text-slate-600 rounded-lg transition cursor-pointer">
@@ -2470,43 +2532,176 @@ export default function App() {
                     </button>
                   </div>
 
-                  <div className="space-y-4 mb-6">
-                    <div>
-                      <label className="text-xs font-bold text-slate-700 block mb-2 uppercase tracking-wide">Selecione a Data do Resumo</label>
-                      <input 
-                        type="date"
-                        value={dataSelecionadaResumo}
-                        onChange={e => setDataSelecionadaResumo(e.target.value)}
-                        className="w-full px-4 py-3 border border-slate-300 rounded-xl bg-slate-50 font-bold text-slate-800 text-sm focus:outline-none focus:border-sky-500 shadow-2xs"
-                      />
-                    </div>
+                  {/* Seletor de Abas: Resumos Diários vs Relatório Anual */}
+                  <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-2xl mb-5">
+                    <button
+                      type="button"
+                      onClick={() => setAbaRegistros('diario')}
+                      className={`py-2 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+                        abaRegistros === 'diario'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                    >
+                      Resumos Diários
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAbaRegistros('anual')}
+                      className={`py-2 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                        abaRegistros === 'anual'
+                          ? 'bg-sky-600 text-white shadow-xs'
+                          : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                    >
+                      <Lock className="w-3.5 h-3.5" /> Relatório Anual
+                    </button>
+                  </div>
 
-                    <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between shadow-2xs">
+                  {abaRegistros === 'diario' ? (
+                    <div className="space-y-4 mb-6">
                       <div>
-                        <span className="text-[10px] font-black uppercase text-slate-400 block">Arquivo Localizado</span>
-                        <span className="text-xs font-bold text-slate-800 font-mono">
-                          {formatarDataParaPadrao(dataSelecionadaResumo)}.pdf
-                        </span>
+                        <label className="text-xs font-bold text-slate-700 block mb-2 uppercase tracking-wide">Selecione a Data do Resumo</label>
+                        <input 
+                          type="date"
+                          value={dataSelecionadaResumo}
+                          onChange={e => setDataSelecionadaResumo(e.target.value)}
+                          className="w-full px-4 py-3 border border-slate-300 rounded-xl bg-slate-50 font-bold text-slate-800 text-sm focus:outline-none focus:border-sky-500 shadow-2xs"
+                        />
                       </div>
 
-                      {verificandoArquivo ? (
-                        <div className="flex items-center gap-2 text-xs font-bold text-sky-600">
-                          <Loader2 className="w-4 h-4 animate-spin" /> Verificando...
+                      <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between shadow-2xs">
+                        <div>
+                          <span className="text-[10px] font-black uppercase text-slate-400 block">Arquivo Localizado</span>
+                          <span className="text-xs font-bold text-slate-800 font-mono">
+                            {formatarDataParaPadrao(dataSelecionadaResumo)}.pdf
+                          </span>
                         </div>
-                      ) : arquivoEncontrado ? (
-                        <button
-                          onClick={baixarResumoPorData}
-                          className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-md shadow-emerald-600/20 cursor-pointer"
-                        >
-                          <Download className="w-4 h-4" /> Baixar PDF
-                        </button>
-                      ) : (
-                        <span className="text-xs font-bold text-rose-500 bg-rose-50 px-3 py-1.5 rounded-xl border border-rose-200">
-                          Não encontrado
-                        </span>
-                      )}
+
+                        {verificandoArquivo ? (
+                          <div className="flex items-center gap-2 text-xs font-bold text-sky-600">
+                            <Loader2 className="w-4 h-4 animate-spin" /> Verificando...
+                          </div>
+                        ) : arquivoEncontrado ? (
+                          <button
+                            onClick={baixarResumoPorData}
+                            className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-md shadow-emerald-600/20 cursor-pointer"
+                          >
+                            <Download className="w-4 h-4" /> Baixar PDF
+                          </button>
+                        ) : (
+                          <span className="text-xs font-bold text-rose-500 bg-rose-50 px-3 py-1.5 rounded-xl border border-rose-200">
+                            Não encontrado
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  ) : !anualDesbloqueado ? (
+                    <form onSubmit={desbloquearRelatorioAnual} className="space-y-4 mb-6">
+                      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+                        <div className="w-11 h-11 rounded-2xl bg-sky-100 text-sky-600 mx-auto flex items-center justify-center mb-2.5">
+                          <Lock className="w-5 h-5" />
+                        </div>
+                        <p className="text-xs font-black text-slate-800 uppercase tracking-wide">
+                          Área Restrita — Relatório Anual
+                        </p>
+                        <p className="text-[11px] font-medium text-slate-500 mt-1">
+                          Digite a senha administrativa para liberar a geração do relatório.
+                        </p>
+                      </div>
+
+                      <div>
+                        <input
+                          type="password"
+                          autoFocus
+                          value={senhaAnualInput}
+                          onChange={e => {
+                            setSenhaAnualInput(e.target.value);
+                            if (erroSenhaAnual) setErroSenhaAnual(false);
+                          }}
+                          placeholder="Senha de acesso"
+                          className={`w-full px-4 py-3 border rounded-xl bg-slate-50 font-bold text-slate-800 text-sm text-center tracking-widest focus:outline-none transition ${
+                            erroSenhaAnual
+                              ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-50/40'
+                              : 'border-slate-300 focus:border-sky-500'
+                          }`}
+                        />
+                        {erroSenhaAnual && (
+                          <p className="text-[11px] font-bold text-rose-600 text-center mt-1.5">
+                            Senha incorreta. Tente novamente.
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="w-full py-3 px-4 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-black text-xs uppercase tracking-wider shadow-md shadow-sky-600/20 transition cursor-pointer"
+                      >
+                        Desbloquear Relatório Anual
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="space-y-4 mb-6">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-[11px] font-bold text-slate-600 block mb-1.5 uppercase tracking-wide">Ano</label>
+                          <select
+                            value={anoRelatorioAnual}
+                            onChange={e => setAnoRelatorioAnual(Number(e.target.value))}
+                            className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl bg-slate-50 font-bold text-slate-800 text-sm focus:outline-none focus:border-sky-500"
+                          >
+                            {[2025, 2026, 2027, 2028].map(anoOpt => (
+                              <option key={anoOpt} value={anoOpt}>{anoOpt}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="text-[11px] font-bold text-slate-600 block mb-1.5 uppercase tracking-wide">Unidade</label>
+                          <select
+                            value={escopoRelatorioAnual}
+                            onChange={e => setEscopoRelatorioAnual(e.target.value as EscopoRelatorioAnual)}
+                            className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl bg-slate-50 font-bold text-slate-800 text-sm focus:outline-none focus:border-sky-500"
+                          >
+                            <option value="MOGI">MOGI</option>
+                            <option value="SUZANO">SUZANO</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-2xl bg-sky-50/80 border border-sky-200 text-xs text-sky-900 leading-relaxed">
+                        <span className="font-black block text-[11px] uppercase tracking-wide text-sky-700 mb-0.5">
+                          Geração sob demanda (2 páginas com gráficos)
+                        </span>
+                        Soma todas as sessões e vendas do ano da unidade selecionada direto do Supabase, com evolução mensal, setores e formas de pagamento.
+                      </div>
+
+                      {erroRelatorioAnual && (
+                        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
+                          {erroRelatorioAnual}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={gerandoRelatorioAnual}
+                        onClick={handleGerarRelatorioAnual}
+                        className="w-full flex items-center justify-center gap-2 py-3.5 px-4 bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-700 hover:to-blue-700 disabled:opacity-60 text-white rounded-xl font-black text-xs uppercase tracking-wider shadow-lg shadow-sky-600/20 transition cursor-pointer"
+                      >
+                        {gerandoRelatorioAnual ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>{progressoRelatorioAnual || 'Gerando PDF...'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Download className="w-4 h-4" />
+                            <span>Gerar PDF Anual ({escopoRelatorioAnual} {anoRelatorioAnual})</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
 
                   <button onClick={() => setModalAberto(null)} className="w-full bg-slate-800 hover:bg-slate-700 text-white py-3 rounded-xl font-extrabold text-xs uppercase transition cursor-pointer shadow-md">Fechar</button>
                 </motion.div>
