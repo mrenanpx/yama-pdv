@@ -2,14 +2,11 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   X,
   Clock,
-  LogIn,
-  Utensils,
   CheckCircle2,
   AlertCircle,
   AlertTriangle,
   ListChecks,
-  ChevronRight,
-  Lock
+  ChevronRight
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -58,7 +55,7 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
   modoQuiosque = false
 }) => {
   const [agora, setAgora] = useState<Date>(() => new Date());
-  const [seletor, setSeletor] = useState<'ENTRADA_SAIDA' | 'ALMOCO'>('ENTRADA_SAIDA');
+  const [saidaSemAlmoco, setSaidaSemAlmoco] = useState<boolean>(false);
   const [codigoInput, setCodigoInput] = useState<string>('');
   const [processando, setProcessando] = useState<boolean>(false);
   const [mostrarMovimentacoes, setMostrarMovimentacoes] = useState<boolean>(false);
@@ -155,7 +152,7 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
   useEffect(() => {
     if (!aberto) return;
     setCodigoInput('');
-    setSeletor('ENTRADA_SAIDA');
+    setSaidaSemAlmoco(false);
     setAlertaSemAlmoco(null);
     setUltimoFeedback(null);
     setMostrarMovimentacoes(false);
@@ -342,28 +339,71 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
       const pontoAtual = await dbLocal.registrosPonto.get(pontoId);
       const horaBatida = horaAtualHHMM;
       const agoraIso = new Date().toISOString();
+      const jornadaHoje = obterJornadaDoDia(hojeIso, configJornada, funcionario);
 
-      if (seletor === 'ENTRADA_SAIDA') {
-        if (!pontoAtual || !pontoAtual.entrada) {
-          const novoPonto: LocalRegistroPonto = {
-            id: pontoId,
-            funcionario_id: funcionario.id,
-            unidade,
-            data: hojeIso,
-            entrada: horaBatida,
+      // 1ª batida do dia -> ENTRADA
+      if (!pontoAtual || !pontoAtual.entrada) {
+        const novoPonto: LocalRegistroPonto = {
+          id: pontoId,
+          funcionario_id: funcionario.id,
+          unidade,
+          data: hojeIso,
+          entrada: horaBatida,
+          atualizado_em: agoraIso,
+          sync_status: 'pending'
+        };
+
+        await dbLocal.registrosPonto.put(novoPonto);
+        await carregarDados();
+        setCodigoInput('');
+        setSaidaSemAlmoco(false);
+        mostrarFeedback(
+          'sucesso',
+          `ENTRADA REGISTRADA — ${funcionario.nome}`,
+          `Entrada gravada às ${horaBatida}. Bom trabalho!`
+        );
+        dispararToast(`Ponto Entrada: ${funcionario.nome} (${horaBatida})`, 'sucesso');
+
+        await syncService.contarPendentes();
+        void syncService.sincronizar();
+        focarInput();
+        return;
+      }
+
+      // Expediente já finalizado
+      if (pontoAtual.saida) {
+        mostrarFeedback(
+          'aviso',
+          `Expediente já encerrado — ${funcionario.nome}`,
+          `A saída de hoje já foi registrada às ${pontoAtual.saida}.`
+        );
+        setCodigoInput('');
+        setSaidaSemAlmoco(false);
+        focarInput();
+        return;
+      }
+
+      // 2ª batida do dia -> SAÍDA ALMOÇO (automático) ou SAÍDA DIRETA (sábado / sem almoço marcado)
+      if (!pontoAtual.saida_almoco) {
+        const precisaAlmoco = jornadaHoje.almocoPrevistoMin > 0;
+
+        if (precisaAlmoco && !saidaSemAlmoco) {
+          const atualizado: LocalRegistroPonto = {
+            ...pontoAtual,
+            saida_almoco: horaBatida,
             atualizado_em: agoraIso,
             sync_status: 'pending'
           };
-
-          await dbLocal.registrosPonto.put(novoPonto);
+          await dbLocal.registrosPonto.put(atualizado);
           await carregarDados();
           setCodigoInput('');
+          setSaidaSemAlmoco(false);
           mostrarFeedback(
             'sucesso',
-            `ENTRADA REGISTRADA — ${funcionario.nome}`,
-            `Entrada gravada às ${horaBatida}. Bom trabalho!`
+            `SAÍDA ALMOÇO — ${funcionario.nome}`,
+            `Início do intervalo registrado às ${horaBatida}. Bom almoço!`
           );
-          dispararToast(`Ponto Entrada: ${funcionario.nome} (${horaBatida})`, 'sucesso');
+          dispararToast(`Saída Almoço: ${funcionario.nome} (${horaBatida})`, 'aviso');
 
           await syncService.contarPendentes();
           void syncService.sincronizar();
@@ -371,21 +411,7 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
           return;
         }
 
-        if (pontoAtual.saida) {
-          mostrarFeedback(
-            'aviso',
-            `Expediente já encerrado — ${funcionario.nome}`,
-            `A saída de hoje já foi registrada às ${pontoAtual.saida}.`
-          );
-          setCodigoInput('');
-          focarInput();
-          return;
-        }
-
-        const jornadaHoje = obterJornadaDoDia(hojeIso, configJornada, funcionario);
-        const fezAlmocoCompleto = Boolean(pontoAtual.saida_almoco && pontoAtual.volta_almoco);
-
-        if (jornadaHoje.almocoPrevistoMin > 0 && !fezAlmocoCompleto) {
+        if (precisaAlmoco && saidaSemAlmoco) {
           const tempoCorridoMin = Math.max(
             0,
             horaParaMinutos(horaBatida) - horaParaMinutos(pontoAtual.entrada)
@@ -397,63 +423,19 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
             tempoCorridoMin
           });
           setCodigoInput('');
+          setSaidaSemAlmoco(false);
           return;
         }
 
+        // Jornada sem almoço previsto (ex: sábado) -> vai direto para SAÍDA
         await finalizarSaidaComCalculo(funcionario, pontoAtual, horaBatida);
         setCodigoInput('');
+        setSaidaSemAlmoco(false);
         focarInput();
         return;
       }
 
-      // SELETOR === 'ALMOCO'
-      if (!pontoAtual || !pontoAtual.entrada) {
-        mostrarFeedback(
-          'erro',
-          `Entrada pendente — ${funcionario.nome}`,
-          'Registre primeiro a ENTRADA antes de bater o horário de almoço.'
-        );
-        setSeletor('ENTRADA_SAIDA');
-        setCodigoInput('');
-        focarInput();
-        return;
-      }
-
-      if (pontoAtual.saida) {
-        mostrarFeedback(
-          'aviso',
-          `Expediente já encerrado — ${funcionario.nome}`,
-          `A saída final já foi registrada às ${pontoAtual.saida}.`
-        );
-        setSeletor('ENTRADA_SAIDA');
-        setCodigoInput('');
-        focarInput();
-        return;
-      }
-
-      if (!pontoAtual.saida_almoco) {
-        const atualizado: LocalRegistroPonto = {
-          ...pontoAtual,
-          saida_almoco: horaBatida,
-          atualizado_em: agoraIso,
-          sync_status: 'pending'
-        };
-        await dbLocal.registrosPonto.put(atualizado);
-        await carregarDados();
-        setCodigoInput('');
-        mostrarFeedback(
-          'sucesso',
-          `SAÍDA ALMOÇO — ${funcionario.nome}`,
-          `Início do intervalo registrado às ${horaBatida}. Bom almoço!`
-        );
-        dispararToast(`Saída Almoço: ${funcionario.nome} (${horaBatida})`, 'aviso');
-
-        await syncService.contarPendentes();
-        void syncService.sincronizar();
-        focarInput();
-        return;
-      }
-
+      // 3ª batida do dia -> VOLTA ALMOÇO (automático)
       if (!pontoAtual.volta_almoco) {
         const atualizado: LocalRegistroPonto = {
           ...pontoAtual,
@@ -464,14 +446,12 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
         await dbLocal.registrosPonto.put(atualizado);
         await carregarDados();
         setCodigoInput('');
-
-        // Trava automática: assim que volta do almoço, aponta imediatamente para ENTRADA / SAÍDA
-        setSeletor('ENTRADA_SAIDA');
+        setSaidaSemAlmoco(false);
 
         mostrarFeedback(
           'sucesso',
           `VOLTA ALMOÇO — ${funcionario.nome}`,
-          `Retorno registrado às ${horaBatida}. Modo alterado para ENTRADA / SAÍDA.`
+          `Retorno registrado às ${horaBatida}. Bom retorno!`
         );
         dispararToast(`Volta Almoço: ${funcionario.nome} (${horaBatida})`, 'sucesso');
 
@@ -481,15 +461,12 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
         return;
       }
 
-      // Se já concluiu o almoço, bloqueia novo registro em ALMOÇO e redireciona para ENTRADA / SAÍDA
-      setSeletor('ENTRADA_SAIDA');
-      mostrarFeedback(
-        'aviso',
-        `Almoço já concluído — ${funcionario.nome}`,
-        `Saída às ${pontoAtual.saida_almoco} e volta às ${pontoAtual.volta_almoco}. Modo direcionado para ENTRADA / SAÍDA.`
-      );
+      // 4ª batida do dia -> SAÍDA FINAL (automático)
+      await finalizarSaidaComCalculo(funcionario, pontoAtual, horaBatida);
       setCodigoInput('');
+      setSaidaSemAlmoco(false);
       focarInput();
+      return;
     } finally {
       setProcessando(false);
     }
@@ -503,25 +480,6 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
       void processarCodigoSeisDigitos(apenasDigitos);
     }
   };
-
-  // Trava inteligente do botão ALMOÇO caso todos os que já iniciaram o dia já tenham voltado do almoço
-  // ou caso haja funcionários no meio do expediente já com almoço concluído e nenhum aguardando almoço
-  const algumAguardandoAlmoco = useMemo(() => {
-    if (pontosHoje.length === 0) return false;
-    return pontosHoje.some(p => p.entrada && !p.saida && (!p.saida_almoco || !p.volta_almoco));
-  }, [pontosHoje]);
-
-  const almocoBloqueado = useMemo(() => {
-    if (pontosHoje.length === 0) return false;
-    const algumAtivo = pontosHoje.some(p => p.entrada && !p.saida);
-    return algumAtivo && !algumAguardandoAlmoco;
-  }, [pontosHoje, algumAguardandoAlmoco]);
-
-  useEffect(() => {
-    if (almocoBloqueado && seletor === 'ALMOCO') {
-      setSeletor('ENTRADA_SAIDA');
-    }
-  }, [almocoBloqueado, seletor]);
 
   // Lista ordenada por NOME para o painel lateral de "Movimentações do Dia"
   const movimentacoesOrdenadas = useMemo(() => {
@@ -619,74 +577,7 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
               </span>
             </div>
 
-            {/* 1. SELETOR DESLIZANTE DE TIPO DE BATIDA */}
-            <div>
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-2">
-                1. Tipo de Entrada
-              </span>
-              <div className="relative grid grid-cols-2 p-1.5 rounded-2xl bg-slate-100 border border-slate-200/90 shadow-inner">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSeletor('ENTRADA_SAIDA');
-                    focarInput();
-                  }}
-                  className={`relative z-10 py-3 px-4 rounded-xl flex items-center justify-center gap-2 font-black text-xs uppercase tracking-wider transition-colors cursor-pointer ${
-                    seletor === 'ENTRADA_SAIDA'
-                      ? 'text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {seletor === 'ENTRADA_SAIDA' && (
-                    <motion.div
-                      layoutId="pontoSeletorPill"
-                      transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                      className="absolute inset-0 rounded-xl bg-emerald-600 shadow-md shadow-emerald-600/25 -z-10"
-                    />
-                  )}
-                  <LogIn className="w-4 h-4 shrink-0" />
-                  <span>Entrada / Saída</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={almocoBloqueado}
-                  onClick={() => {
-                    if (almocoBloqueado) return;
-                    setSeletor('ALMOCO');
-                    focarInput();
-                  }}
-                  title={
-                    almocoBloqueado
-                      ? 'Todos os funcionários ativos hoje já concluíram o almoço. Utilize Entrada / Saída.'
-                      : 'Registrar saída ou volta do almoço'
-                  }
-                  className={`relative z-10 py-3 px-4 rounded-xl flex items-center justify-center gap-2 font-black text-xs uppercase tracking-wider transition-colors ${
-                    almocoBloqueado
-                      ? 'text-slate-400 cursor-not-allowed opacity-65'
-                      : seletor === 'ALMOCO'
-                      ? 'text-white cursor-pointer'
-                      : 'text-slate-600 hover:text-slate-900 cursor-pointer'
-                  }`}
-                >
-                  {seletor === 'ALMOCO' && !almocoBloqueado && (
-                    <motion.div
-                      layoutId="pontoSeletorPill"
-                      transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                      className="absolute inset-0 rounded-xl bg-amber-500 shadow-md shadow-amber-500/25 -z-10"
-                    />
-                  )}
-                  {almocoBloqueado ? (
-                    <Lock className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <Utensils className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>Almoço</span>
-                </button>
-              </div>
-            </div>
-
-            {/* 2. CAMPO DINÂMICO DE 6 DÍGITOS (TECLADO FÍSICO) */}
+            {/* CAMPO DINÂMICO DE 6 DÍGITOS (SEQUÊNCIA AUTOMÁTICA) */}
             <div
               onClick={() => focarInput()}
               className={`rounded-3xl p-6 text-center relative cursor-text shadow-inner transition-colors duration-200 ${
@@ -696,10 +587,10 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
               }`}
             >
               <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 block mb-1.5">
-                2. Digite sua Data de Nascimento (6 dígitos)
+                Digite sua Data de Nascimento (6 dígitos)
               </span>
               <p className="text-[11px] font-medium text-slate-400 mb-5">
-                Use o teclado do computador (ex: <strong className="text-slate-600">010120</strong> — 01/01/2000) — o registro é automático
+                Use o teclado do computador (ex: <strong className="text-slate-600">010120</strong> — 01/01/2000) — entrada, almoço e saída são automáticos
               </p>
 
               {/* Input real invisível focado automaticamente */}
@@ -730,9 +621,9 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
                         transition={{ duration: 0.15 }}
                         className={`w-12 h-14 rounded-2xl border-2 flex items-center justify-center text-2xl font-black transition-all ${
                           char
-                            ? seletor === 'ENTRADA_SAIDA'
-                              ? 'bg-white border-emerald-500 text-slate-900 shadow-sm'
-                              : 'bg-white border-amber-500 text-slate-900 shadow-sm'
+                            ? saidaSemAlmoco
+                              ? 'bg-white border-amber-500 text-slate-900 shadow-sm'
+                              : 'bg-white border-emerald-500 text-slate-900 shadow-sm'
                             : ativo
                             ? 'bg-white border-sky-500 ring-4 ring-sky-500/15 text-slate-400 shadow-2xs'
                             : 'bg-white/80 border-slate-200 text-slate-300'
@@ -745,6 +636,29 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
                     </React.Fragment>
                   );
                 })}
+              </div>
+
+              {/* Caixa seletora opcional para saída direta sem almoço */}
+              <div className="mt-5 flex justify-center">
+                <label
+                  onClick={e => e.stopPropagation()}
+                  className={`inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer select-none transition-all ${
+                    saidaSemAlmoco
+                      ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-2xs'
+                      : 'bg-white/80 border-slate-200/90 text-slate-600 hover:bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={saidaSemAlmoco}
+                    onChange={e => {
+                      setSaidaSemAlmoco(e.target.checked);
+                      focarInput();
+                    }}
+                    className="w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer accent-amber-600"
+                  />
+                  <span>Saída direta (não fez horário de almoço)</span>
+                </label>
               </div>
             </div>
 
@@ -881,20 +795,6 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
                       className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black text-xs uppercase tracking-wider shadow-sm transition cursor-pointer"
                     >
                       Sim, mas Descontar 1h de Almoço
-                    </button>
-                  )}
-
-                  {!almocoBloqueado && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAlertaSemAlmoco(null);
-                        setSeletor('ALMOCO');
-                        focarInput();
-                      }}
-                      className="w-full py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-extrabold text-xs uppercase tracking-wider transition cursor-pointer"
-                    >
-                      Não — Mudar para Almoço
                     </button>
                   )}
 
