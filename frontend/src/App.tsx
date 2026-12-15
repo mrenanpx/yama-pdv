@@ -137,12 +137,65 @@ export default function App() {
   const [erroLoginMsg, setErroLoginMsg] = useState<string | null>(null);
 
   const syncState = useSyncStatus();
+  const realtimeSyncLockRef = useRef(false);
+  const realtimeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (logado) {
       carregarStatus(unidade);
     }
   }, [syncState.lastSyncAt]);
+
+  // Realtime para Caixa e Vendas (WebSocket leve, filtrado por unidade/sessão e com debounce)
+  useEffect(() => {
+    if (!logado || quiosqueParams.ativo || !unidade) return;
+    let ativo = true;
+    const sessaoAtivaId = statusCaixa?.sessaoId ? String(statusCaixa.sessaoId) : null;
+
+    const agendarAtualizacaoRealtime = () => {
+      if (!ativo) return;
+      if (realtimeDebounceRef.current) {
+        clearTimeout(realtimeDebounceRef.current);
+      }
+      realtimeDebounceRef.current = setTimeout(async () => {
+        if (!ativo || realtimeSyncLockRef.current) return;
+        if (!navigator.onLine || !syncService.getState().isOnline) return;
+        realtimeSyncLockRef.current = true;
+        try {
+          await carregarStatus(unidade);
+        } finally {
+          realtimeSyncLockRef.current = false;
+        }
+      }, 550);
+    };
+
+    const channel = supabase
+      .channel(`pdv-realtime-${unidade}-${sessaoAtivaId || 'fechado'}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'caixa_sessoes', filter: `unidade=eq.${unidade}` },
+        agendarAtualizacaoRealtime
+      );
+
+    if (sessaoAtivaId && !sessaoAtivaId.startsWith('offline_')) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'vendas', filter: `sessao_id=eq.${sessaoAtivaId}` },
+        agendarAtualizacaoRealtime
+      );
+    }
+
+    channel.subscribe();
+
+    return () => {
+      ativo = false;
+      if (realtimeDebounceRef.current) {
+        clearTimeout(realtimeDebounceRef.current);
+        realtimeDebounceRef.current = null;
+      }
+      void supabase.removeChannel(channel);
+    };
+  }, [logado, quiosqueParams.ativo, unidade, statusCaixa?.sessaoId]);
 
   const [sidebarExpandida, setSidebarExpandida] = useState(true);
   
