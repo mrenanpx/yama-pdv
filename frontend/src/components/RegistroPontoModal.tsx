@@ -4,8 +4,7 @@ import {
   Clock,
   AlertCircle,
   AlertTriangle,
-  ListChecks,
-  ChevronRight
+  ListChecks
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -57,7 +56,7 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
   const [saidaSemAlmoco, setSaidaSemAlmoco] = useState<boolean>(false);
   const [codigoInput, setCodigoInput] = useState<string>('');
   const [processando, setProcessando] = useState<boolean>(false);
-  const [mostrarMovimentacoes, setMostrarMovimentacoes] = useState<boolean>(false);
+  const [abaAtiva, setAbaAtiva] = useState<'REGISTRAR' | 'MOVIMENTACOES'>('REGISTRAR');
 
   const [funcionarios, setFuncionarios] = useState<LocalFuncionarioHoras[]>([]);
   const [configJornada, setConfigJornada] = useState<LocalConfigJornada>(() =>
@@ -154,7 +153,7 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
     setSaidaSemAlmoco(false);
     setAlertaSemAlmoco(null);
     setUltimoFeedback(null);
-    setMostrarMovimentacoes(false);
+    setAbaAtiva('REGISTRAR');
 
     const iniciar = async () => {
       await carregarDados();
@@ -568,258 +567,331 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
           e.stopPropagation();
           focarInput();
         }}
-        className={`bg-white rounded-3xl w-[490px] max-w-[95vw] max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative shrink-0 transition-all duration-200 ${
+        className={`bg-white rounded-3xl w-[500px] max-w-[95vw] max-h-[92vh] flex flex-col shadow-2xl overflow-hidden relative shrink-0 transition-all duration-200 ${
           ultimoFeedback?.tipo === 'erro'
             ? 'border-2 border-rose-500 ring-4 ring-rose-500/35 shadow-rose-500/20'
-            : 'border border-slate-200'
+            : 'border border-slate-200/90'
         }`}
       >
-        {/* CABEÇALHO COM RELÓGIO EM TEMPO REAL */}
-        {/* CABEÇALHO LIMPO E BEM ACOMODADO */}
-        <div className="px-6 py-4 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-400 flex items-center justify-center shrink-0">
-              <Clock className="w-5 h-5" />
+        {/* CABEÇALHO HERO COMPACTO COM RELÓGIO EM DESTAQUE */}
+        <div className="px-5 pt-4 pb-4 bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 text-white shrink-0">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-400/25 text-emerald-400 flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4" />
+              </div>
+              <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                <h3 className="text-sm font-black tracking-tight leading-none">
+                  Registro de Ponto
+                </h3>
+                <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/10 text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                  Unidade {unidade}
+                </span>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h3 className="text-base font-black tracking-tight leading-tight">
-                Registro de Ponto
-              </h3>
-              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider truncate mt-0.5">
-                Unidade {unidade}
-              </p>
-            </div>
+
+            {!modoQuiosque && (
+              <button
+                type="button"
+                onClick={onFechar}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+                title="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
-          {!modoQuiosque && (
-            <button
-              type="button"
-              onClick={onFechar}
-              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer shrink-0"
-              title="Fechar"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          )}
+          <div className="mt-3.5 flex flex-col items-center justify-center text-center">
+            <div className="font-sans tabular-nums text-[42px] sm:text-5xl font-extrabold text-white tracking-tight leading-none">
+              {relogioFormatado}
+            </div>
+            <div className="mt-1.5 flex items-center gap-2 text-xs font-semibold text-slate-300">
+              <span className="relative flex h-2 w-2 shrink-0">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+              </span>
+              <span>{dataExtenso}</span>
+            </div>
+          </div>
         </div>
 
-        {/* CORPO PRINCIPAL DO REGISTRO DE PONTO */}
-        <div className="p-6 flex flex-col gap-5 overflow-y-auto">
-            {/* RELÓGIO GRANDE EM DESTAQUE (PLUS JAKARTA SANS + TABULAR NUMS) */}
-            <div className="flex flex-col items-center justify-center py-3.5 px-5 rounded-2xl bg-slate-50/90 border border-slate-200/80 shadow-2xs">
-              <div className="flex items-center gap-2 mb-1">
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                </span>
-                <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">
-                  Horário Atual
-                </span>
-              </div>
-              <div className="font-sans tabular-nums text-5xl font-extrabold text-slate-900 tracking-tight leading-none">
-                {relogioFormatado}
-              </div>
-              <span className="text-xs font-bold text-slate-500 mt-1.5">
-                {dataExtenso}
-              </span>
-            </div>
+        {/* ABAS LIMPAS NO TOPO DO CORPO */}
+        <div className="px-5 pt-2.5 bg-slate-50/70 border-b border-slate-200/80 flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={e => {
+              e.stopPropagation();
+              setAbaAtiva('REGISTRAR');
+              focarInput();
+            }}
+            className={`px-3.5 py-2 text-xs font-extrabold border-b-2 transition-colors cursor-pointer ${
+              abaAtiva === 'REGISTRAR'
+                ? 'border-slate-900 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Registrar Ponto
+          </button>
+          <button
+            type="button"
+            onClick={e => {
+              e.stopPropagation();
+              setAbaAtiva('MOVIMENTACOES');
+            }}
+            className={`px-3.5 py-2 text-xs font-extrabold border-b-2 transition-colors flex items-center gap-1.5 cursor-pointer ${
+              abaAtiva === 'MOVIMENTACOES'
+                ? 'border-slate-900 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <ListChecks className="w-3.5 h-3.5" />
+            <span>Movimentações ({pontosHoje.length})</span>
+          </button>
+        </div>
 
-            {/* CAMPO DINÂMICO DE 6 DÍGITOS (SEQUÊNCIA AUTOMÁTICA) */}
-            <div
-              onClick={() => focarInput()}
-              className={`rounded-3xl p-6 text-center relative cursor-text shadow-inner transition-colors duration-200 ${
-                ultimoFeedback?.tipo === 'erro' && codigoInput.length === 0
-                  ? 'bg-rose-50/70 border border-rose-300'
-                  : 'bg-gradient-to-b from-slate-50 to-slate-100/70 border border-slate-200/90'
-              }`}
-            >
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 block mb-1.5">
-                Digite sua Data de Nascimento (6 dígitos)
-              </span>
-              <p className="text-[11px] font-medium text-slate-400 mb-5">
-                Use o teclado do computador (ex: <strong className="text-slate-600">010120</strong> — 01/01/2000) — entrada, almoço e saída são automáticos
-              </p>
+        {/* CORPO PRINCIPAL */}
+        <div className="flex-1 overflow-y-auto px-5 py-4">
+          {abaAtiva === 'REGISTRAR' ? (
+            <div className="flex flex-col gap-4">
+              {/* INPUT LIMPO DA DATA DE NASCIMENTO */}
+              <div onClick={() => focarInput()} className="text-center cursor-text pt-1">
+                <p className="text-[11px] font-semibold text-slate-500 mb-3.5">
+                  Digite os 6 dígitos da data de nascimento (ex:{' '}
+                  <strong className="text-slate-700">010100</strong> para 01/01/2000) — entrada, almoço e saída são automáticos
+                </p>
 
-              {/* Input real invisível focado automaticamente */}
-              <input
-                ref={inputOcultoRef}
-                type="text"
-                inputMode="numeric"
-                autoFocus
-                value={codigoInput}
-                onChange={e => handleAlterarCodigo(e.target.value)}
-                className="sr-only"
-              />
+                {/* Input real invisível focado automaticamente */}
+                <input
+                  ref={inputOcultoRef}
+                  type="text"
+                  inputMode="numeric"
+                  autoFocus
+                  value={codigoInput}
+                  onChange={e => handleAlterarCodigo(e.target.value)}
+                  className="sr-only"
+                />
 
-              {/* 6 Caixas Visuais DD / MM / AA */}
-              <div className="flex items-center justify-center gap-2">
-                {[0, 1, 2, 3, 4, 5].map(idx => {
-                  const char = codigoInput[idx] || '';
-                  const ativo = codigoInput.length === idx && !alertaSemAlmoco;
-                  const placeholderLetra = idx < 2 ? 'D' : idx < 4 ? 'M' : 'A';
+                {/* 6 Caixas Visuais DD / MM / AA */}
+                <div className="flex items-center justify-center gap-1.5 sm:gap-2">
+                  {[0, 1, 2, 3, 4, 5].map(idx => {
+                    const char = codigoInput[idx] || '';
+                    const ativo = codigoInput.length === idx && !alertaSemAlmoco;
+                    const placeholderLetra = idx < 2 ? 'D' : idx < 4 ? 'M' : 'A';
 
-                  return (
-                    <React.Fragment key={idx}>
-                      {(idx === 2 || idx === 4) && (
-                        <span className="text-slate-300 font-black text-xl select-none">/</span>
-                      )}
-                      <motion.div
-                        animate={char ? { scale: [1, 1.08, 1] } : { scale: 1 }}
-                        transition={{ duration: 0.15 }}
-                        className={`w-12 h-14 rounded-2xl border-2 flex items-center justify-center text-2xl font-black transition-all ${
-                          char
-                            ? saidaSemAlmoco
-                              ? 'bg-white border-amber-500 text-slate-900 shadow-sm'
-                              : 'bg-white border-emerald-500 text-slate-900 shadow-sm'
-                            : ativo
-                            ? 'bg-white border-sky-500 ring-4 ring-sky-500/15 text-slate-400 shadow-2xs'
-                            : 'bg-white/80 border-slate-200 text-slate-300'
-                        }`}
-                      >
-                        {char || (
-                          <span className="text-xs font-bold opacity-50">{placeholderLetra}</span>
+                    return (
+                      <React.Fragment key={idx}>
+                        {(idx === 2 || idx === 4) && (
+                          <span className="text-slate-300 font-black text-lg select-none">/</span>
                         )}
-                      </motion.div>
-                    </React.Fragment>
-                  );
-                })}
-              </div>
+                        <motion.div
+                          animate={char ? { scale: [1, 1.07, 1] } : { scale: 1 }}
+                          transition={{ duration: 0.14 }}
+                          className={`w-11 h-13 rounded-xl border-2 flex items-center justify-center text-xl font-black tabular-nums transition-all ${
+                            ultimoFeedback?.tipo === 'erro' && codigoInput.length === 0
+                              ? 'bg-rose-50/60 border-rose-300 text-rose-400'
+                              : char
+                              ? saidaSemAlmoco
+                                ? 'bg-white border-amber-500 text-slate-900 shadow-2xs'
+                                : 'bg-white border-emerald-500 text-slate-900 shadow-2xs'
+                              : ativo
+                              ? 'bg-white border-sky-500 ring-4 ring-sky-500/15 text-slate-400'
+                              : 'bg-slate-50/80 border-slate-200 text-slate-300'
+                          }`}
+                        >
+                          {char || (
+                            <span className="text-[11px] font-bold opacity-60">{placeholderLetra}</span>
+                          )}
+                        </motion.div>
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
 
-              {/* Caixa seletora opcional para saída direta sem almoço */}
-              <div className="mt-5 flex justify-center">
-                <label
-                  onClick={e => e.stopPropagation()}
-                  className={`inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer select-none transition-all ${
-                    saidaSemAlmoco
-                      ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-2xs'
-                      : 'bg-white/80 border-slate-200/90 text-slate-600 hover:bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={saidaSemAlmoco}
-                    onChange={e => {
-                      setSaidaSemAlmoco(e.target.checked);
-                      focarInput();
-                    }}
-                    className="w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer accent-amber-600"
-                  />
-                  <span>Saída direta (não fez horário de almoço)</span>
-                </label>
-              </div>
-            </div>
-
-            {/* DUAS TAGS FIXAS: ÚLTIMA E PENÚLTIMA BATIDA */}
-            <div className="grid grid-cols-2 gap-2.5">
-              {[
-                { slot: 'ultima', item: ultimasDuasBatidas[0] },
-                { slot: 'penultima', item: ultimasDuasBatidas[1] }
-              ].map(({ slot, item }) => {
-                const isAlmoco = item?.categoria === 'ALMOCO';
-                return (
-                  <div
-                    key={slot}
-                    className={`rounded-2xl border px-3.5 py-2.5 flex flex-col justify-center transition-colors min-h-[62px] ${
-                      !item
-                        ? 'bg-slate-50/90 border-slate-200/80 text-slate-400'
-                        : isAlmoco
-                        ? 'bg-orange-50/90 border-orange-200 text-orange-950'
-                        : 'bg-blue-50/90 border-blue-200 text-blue-950'
+                {/* Checkbox discreto e sem borda externa */}
+                <div className="mt-3.5 flex justify-center">
+                  <label
+                    onClick={e => e.stopPropagation()}
+                    className={`inline-flex items-center gap-2 text-xs font-semibold cursor-pointer select-none transition-colors ${
+                      saidaSemAlmoco ? 'text-amber-700' : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
-                    {item ? (
-                      <>
-                        <div className="flex justify-center mb-1.5">
+                    <input
+                      type="checkbox"
+                      checked={saidaSemAlmoco}
+                      onChange={e => {
+                        setSaidaSemAlmoco(e.target.checked);
+                        focarInput();
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer accent-amber-600"
+                    />
+                    <span>Saída direta (não fez horário de almoço)</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* FAIXA COMPACTA COM OS DOIS ÚLTIMOS REGISTROS */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                {[
+                  { slot: 'ultima', item: ultimasDuasBatidas[0] },
+                  { slot: 'penultima', item: ultimasDuasBatidas[1] }
+                ].map(({ slot, item }) => {
+                  const isAlmoco = item?.categoria === 'ALMOCO';
+                  return (
+                    <div
+                      key={slot}
+                      className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 min-w-0 transition-colors ${
+                        !item
+                          ? 'bg-slate-50/80 border-slate-200/70 text-slate-400'
+                          : isAlmoco
+                          ? 'bg-orange-50/80 border-orange-200/80 text-orange-950'
+                          : 'bg-blue-50/80 border-blue-200/80 text-blue-950'
+                      }`}
+                    >
+                      {item ? (
+                        <>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full text-white whitespace-nowrap shrink-0 ${
+                                isAlmoco ? 'bg-orange-500' : 'bg-blue-600'
+                              }`}
+                            >
+                              {item.tipoLabel}
+                            </span>
+                            <span className="text-xs font-bold truncate">
+                              {item.nome}
+                            </span>
+                          </div>
                           <span
-                            className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full text-white whitespace-nowrap ${
-                              isAlmoco ? 'bg-orange-500' : 'bg-blue-600'
-                            }`}
-                          >
-                            {item.tipoLabel}
-                          </span>
-                        </div>
-                        <div className="flex items-baseline justify-between gap-2 min-w-0">
-                          <span className="text-xs font-extrabold truncate">
-                            {item.nome}
-                          </span>
-                          <span
-                            className={`text-sm font-black tabular-nums shrink-0 ${
+                            className={`text-xs font-black tabular-nums shrink-0 ${
                               isAlmoco ? 'text-orange-700' : 'text-blue-700'
                             }`}
                           >
                             {item.hora}
                           </span>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="text-[11px] font-semibold text-slate-400 text-center truncate">
-                        Aguardando registro
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                        </>
+                      ) : (
+                        <span className="text-[11px] font-medium text-slate-400 w-full text-center truncate">
+                          Aguardando registro
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
 
-            {/* ALERTAS DE ERRO OU AVISO (ex: funcionário não encontrado / expediente encerrado) */}
-            <AnimatePresence mode="wait">
-              {ultimoFeedback && ultimoFeedback.tipo !== 'sucesso' && (
-                <motion.div
-                  key={ultimoFeedback.id}
-                  initial={{ opacity: 0, y: 6, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                  className={`p-3.5 rounded-2xl border flex items-start gap-3 ${
-                    ultimoFeedback.tipo === 'erro'
-                      ? 'bg-rose-50 border-rose-300 text-rose-900'
-                      : 'bg-amber-50 border-amber-300 text-amber-900'
-                  }`}
-                >
-                  <AlertCircle
-                    className={`w-5 h-5 shrink-0 mt-0.5 ${
-                      ultimoFeedback.tipo === 'erro' ? 'text-rose-600' : 'text-amber-600'
+              {/* ALERTAS DE ERRO OU AVISO */}
+              <AnimatePresence mode="wait">
+                {ultimoFeedback && ultimoFeedback.tipo !== 'sucesso' && (
+                  <motion.div
+                    key={ultimoFeedback.id}
+                    initial={{ opacity: 0, y: 4, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                    className={`p-3 rounded-xl border flex items-start gap-2.5 ${
+                      ultimoFeedback.tipo === 'erro'
+                        ? 'bg-rose-50 border-rose-200 text-rose-900'
+                        : 'bg-amber-50 border-amber-200 text-amber-900'
                     }`}
-                  />
-                  <div className="min-w-0">
-                    <div className="text-xs font-black uppercase tracking-wide">
-                      {ultimoFeedback.titulo}
+                  >
+                    <AlertCircle
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        ultimoFeedback.tipo === 'erro' ? 'text-rose-600' : 'text-amber-600'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-black uppercase tracking-wide">
+                        {ultimoFeedback.titulo}
+                      </div>
+                      <div className="text-[11px] font-semibold opacity-85 mt-0.5">
+                        {ultimoFeedback.detalhe}
+                      </div>
                     </div>
-                    <div className="text-xs font-semibold opacity-85 mt-0.5">
-                      {ultimoFeedback.detalhe}
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {/* RODAPÉ COM BOTÃO DEDICADO PARA MOVIMENTAÇÕES DO DIA */}
-            <div className="flex items-center justify-between pt-2 border-t border-slate-200/80">
-              <span className="text-[11px] font-bold text-slate-400">
-                Tolerância configurada: ±{configJornada.tolerancia_min} min
-              </span>
-
-              <button
-                type="button"
-                onClick={e => {
-                  e.stopPropagation();
-                  setMostrarMovimentacoes(v => !v);
-                  focarInput();
-                }}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-black uppercase tracking-wider transition cursor-pointer ${
-                  mostrarMovimentacoes
-                    ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
-                    : 'bg-slate-100 hover:bg-sky-50 text-slate-700 hover:text-sky-700 border-slate-200 hover:border-sky-300'
-                }`}
-              >
-                <ListChecks className="w-4 h-4" />
-                <span>Movimentações do Dia ({pontosHoje.length})</span>
-                <ChevronRight
-                  className={`w-3.5 h-3.5 transition-transform ${
-                    mostrarMovimentacoes ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
+          ) : (
+            /* ABA MOVIMENTAÇÕES: TABELA COMPACTA E MODERNA */
+            <div>
+              {movimentacoesOrdenadas.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-8 font-medium">
+                  Nenhum funcionário cadastrado nesta unidade.
+                </p>
+              ) : (
+                <div className="border border-slate-200/80 rounded-xl overflow-hidden">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200/80 text-[10px] font-black uppercase tracking-wider text-slate-500">
+                        <th className="py-2 px-3">Funcionário</th>
+                        <th className="py-2 px-2 text-center">Entrada</th>
+                        <th className="py-2 px-2 text-center">Saí. Alm.</th>
+                        <th className="py-2 px-2 text-center">Vol. Alm.</th>
+                        <th className="py-2 px-2 text-center">Saída</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {movimentacoesOrdenadas.map(({ funcionario, ponto }) => {
+                        const statusCor = ponto?.saida
+                          ? 'bg-emerald-500'
+                          : ponto?.entrada
+                          ? 'bg-sky-500'
+                          : 'bg-slate-300';
+                        const statusTitulo = ponto?.saida
+                          ? 'Expediente finalizado'
+                          : ponto?.entrada
+                          ? 'Em expediente'
+                          : 'Sem registro hoje';
+
+                        return (
+                          <tr key={funcionario.id} className="hover:bg-slate-50/70 transition-colors">
+                            <td className="py-2 px-3 font-bold text-slate-800 max-w-[140px]">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  title={statusTitulo}
+                                  className={`w-2 h-2 rounded-full shrink-0 ${statusCor}`}
+                                />
+                                <span className="truncate">{funcionario.nome}</span>
+                              </div>
+                            </td>
+                            <td className="py-2 px-2 text-center font-bold tabular-nums text-emerald-700">
+                              {ponto?.entrada || <span className="text-slate-300 font-normal">--:--</span>}
+                            </td>
+                            <td className="py-2 px-2 text-center font-bold tabular-nums text-amber-700">
+                              {ponto?.saida_almoco || <span className="text-slate-300 font-normal">--:--</span>}
+                            </td>
+                            <td className="py-2 px-2 text-center font-bold tabular-nums text-amber-700">
+                              {ponto?.volta_almoco || <span className="text-slate-300 font-normal">--:--</span>}
+                            </td>
+                            <td className="py-2 px-2 text-center font-bold tabular-nums text-slate-800">
+                              {ponto?.saida || <span className="text-slate-300 font-normal">--:--</span>}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* RODAPÉ DISCRETO */}
+        <div className="px-5 py-2.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between text-[11px] font-semibold text-slate-400 shrink-0">
+          <span>Tolerância configurada: ±{configJornada.tolerancia_min} min</span>
+          {abaAtiva === 'MOVIMENTACOES' && (
+            <div className="flex items-center gap-2.5 text-[10px]">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
+                Em expediente
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                Finalizado
+              </span>
+            </div>
+          )}
         </div>
 
         {/* ALERTA DE SEGURANÇA: SAÍDA SEM HORÁRIO DE ALMOÇO */}
@@ -851,7 +923,7 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
                   {alertaSemAlmoco.pontoExistente.saida_almoco
                     ? ` e bateu saída para almoço às ${alertaSemAlmoco.pontoExistente.saida_almoco} sem registrar a volta.`
                     : ' e ainda não registrou o intervalo de almoço.'}{' '}
-                  Caso queira bater o almoço, cancele e selecione <strong>ALMOÇO</strong>.
+                  Caso queira bater o almoço, cancele e desmarque <strong>Saída direta</strong>.
                 </p>
 
                 <div className="space-y-2">
@@ -907,114 +979,6 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
           )}
         </AnimatePresence>
       </motion.div>
-
-      {/* SEGUNDO CARD INDEPENDENTE AO LADO: MOVIMENTAÇÕES DO DIA POR NOME */}
-      <AnimatePresence>
-        {mostrarMovimentacoes && (
-          <motion.div
-            initial={{ opacity: 0, x: 24, scale: 0.97 }}
-            animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: 24, scale: 0.97 }}
-            transition={{ duration: 0.2, ease: 'easeOut' }}
-            onClick={e => {
-              e.stopPropagation();
-              focarInput();
-            }}
-            className="bg-white border border-slate-200 rounded-3xl w-[370px] max-w-[90vw] h-[540px] max-h-[88vh] flex flex-col shadow-2xl overflow-hidden shrink-0"
-          >
-            <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-sky-600 block">
-                  Resumo por Nome
-                </span>
-                <h4 className="text-sm font-black text-slate-900">
-                  Movimentações de Hoje ({pontosHoje.length})
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setMostrarMovimentacoes(false);
-                  focarInput();
-                }}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer"
-                title="Fechar painel"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-slate-50/40">
-              {movimentacoesOrdenadas.length === 0 ? (
-                <p className="text-xs text-slate-400 text-center py-8 font-medium">
-                  Nenhum funcionário cadastrado nesta unidade.
-                </p>
-              ) : (
-                movimentacoesOrdenadas.map(({ funcionario, ponto }) => (
-                  <div
-                    key={funcionario.id}
-                    className="p-3 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-black text-xs text-slate-900 truncate">
-                        {funcionario.nome}
-                      </span>
-                      {ponto?.saida ? (
-                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9px] font-black uppercase">
-                          Finalizado
-                        </span>
-                      ) : ponto?.entrada ? (
-                        <span className="px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-700 text-[9px] font-black uppercase">
-                          Em Expediente
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-400 text-[9px] font-bold uppercase">
-                          Sem Registro
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-1.5 text-center">
-                      <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
-                        <span className="text-[8px] font-bold uppercase text-slate-400 block">
-                          Entrada
-                        </span>
-                        <span className="text-[11px] font-black text-emerald-700">
-                          {ponto?.entrada || '--:--'}
-                        </span>
-                      </div>
-                      <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
-                        <span className="text-[8px] font-bold uppercase text-slate-400 block">
-                          Saí. Alm
-                        </span>
-                        <span className="text-[11px] font-black text-amber-700">
-                          {ponto?.saida_almoco || '--:--'}
-                        </span>
-                      </div>
-                      <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
-                        <span className="text-[8px] font-bold uppercase text-slate-400 block">
-                          Vol. Alm
-                        </span>
-                        <span className="text-[11px] font-black text-amber-700">
-                          {ponto?.volta_almoco || '--:--'}
-                        </span>
-                      </div>
-                      <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
-                        <span className="text-[8px] font-bold uppercase text-slate-400 block">
-                          Saída
-                        </span>
-                        <span className="text-[11px] font-black text-slate-800">
-                          {ponto?.saida || '--:--'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </motion.div>
   );
 };
