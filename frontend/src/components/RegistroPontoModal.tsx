@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   X,
   Clock,
-  CheckCircle2,
   AlertCircle,
   AlertTriangle,
   ListChecks,
@@ -297,17 +296,6 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
     await dbLocal.registrosPonto.put(pontoAtualizado);
     await carregarDados();
 
-    const saldoFmt = formatarMinutosHoras(resultado.saldoMinutos);
-    const msgSaldo =
-      resultado.saldoMinutos === 0
-        ? 'Saldo do dia: 00:00 (dentro da tolerância)'
-        : `Banco de Horas atualizado: ${saldoFmt}`;
-
-    mostrarFeedback(
-      'sucesso',
-      `SAÍDA REGISTRADA — ${funcionario.nome}`,
-      `Horário: ${horaSaida} · ${msgSaldo}`
-    );
     dispararToast(`Ponto Saída: ${funcionario.nome} (${horaSaida})`, 'sucesso');
 
     await syncService.contarPendentes();
@@ -357,11 +345,6 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
         await carregarDados();
         setCodigoInput('');
         setSaidaSemAlmoco(false);
-        mostrarFeedback(
-          'sucesso',
-          `ENTRADA REGISTRADA — ${funcionario.nome}`,
-          `Entrada gravada às ${horaBatida}. Bom trabalho!`
-        );
         dispararToast(`Ponto Entrada: ${funcionario.nome} (${horaBatida})`, 'sucesso');
 
         await syncService.contarPendentes();
@@ -398,11 +381,6 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
           await carregarDados();
           setCodigoInput('');
           setSaidaSemAlmoco(false);
-          mostrarFeedback(
-            'sucesso',
-            `SAÍDA ALMOÇO — ${funcionario.nome}`,
-            `Início do intervalo registrado às ${horaBatida}. Bom almoço!`
-          );
           dispararToast(`Saída Almoço: ${funcionario.nome} (${horaBatida})`, 'aviso');
 
           await syncService.contarPendentes();
@@ -448,11 +426,6 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
         setCodigoInput('');
         setSaidaSemAlmoco(false);
 
-        mostrarFeedback(
-          'sucesso',
-          `VOLTA ALMOÇO — ${funcionario.nome}`,
-          `Retorno registrado às ${horaBatida}. Bom retorno!`
-        );
         dispararToast(`Volta Almoço: ${funcionario.nome} (${horaBatida})`, 'sucesso');
 
         await syncService.contarPendentes();
@@ -480,6 +453,80 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
       void processarCodigoSeisDigitos(apenasDigitos);
     }
   };
+
+  // Última e penúltima batida do dia (tags fixas no modal e no modo quiosque)
+  const ultimasDuasBatidas = useMemo(() => {
+    const mapaNomes = new Map(funcionarios.map(f => [f.id, f.nome]));
+    const lista: Array<{
+      id: string;
+      nome: string;
+      hora: string;
+      tipoLabel: 'Entrada' | 'Saída Almoço' | 'Volta Almoço' | 'Saída';
+      categoria: 'INICIO_FIM' | 'ALMOCO';
+      ordemEtapa: number;
+      atualizadoEm: string;
+    }> = [];
+
+    for (const p of pontosHoje) {
+      const nome = mapaNomes.get(p.funcionario_id) || 'Funcionário';
+      const atualizadoEm = p.atualizado_em || '';
+
+      if (p.entrada) {
+        lista.push({
+          id: `${p.id}_entrada`,
+          nome,
+          hora: p.entrada,
+          tipoLabel: 'Entrada',
+          categoria: 'INICIO_FIM',
+          ordemEtapa: 1,
+          atualizadoEm
+        });
+      }
+      if (p.saida_almoco) {
+        lista.push({
+          id: `${p.id}_saida_almoco`,
+          nome,
+          hora: p.saida_almoco,
+          tipoLabel: 'Saída Almoço',
+          categoria: 'ALMOCO',
+          ordemEtapa: 2,
+          atualizadoEm
+        });
+      }
+      if (p.volta_almoco) {
+        lista.push({
+          id: `${p.id}_volta_almoco`,
+          nome,
+          hora: p.volta_almoco,
+          tipoLabel: 'Volta Almoço',
+          categoria: 'ALMOCO',
+          ordemEtapa: 3,
+          atualizadoEm
+        });
+      }
+      if (p.saida) {
+        lista.push({
+          id: `${p.id}_saida`,
+          nome,
+          hora: p.saida,
+          tipoLabel: 'Saída',
+          categoria: 'INICIO_FIM',
+          ordemEtapa: 4,
+          atualizadoEm
+        });
+      }
+    }
+
+    lista.sort((a, b) => {
+      const diffHora = horaParaMinutos(b.hora) - horaParaMinutos(a.hora);
+      if (diffHora !== 0) return diffHora;
+      const diffAtualizado = b.atualizadoEm.localeCompare(a.atualizadoEm);
+      if (diffAtualizado !== 0) return diffAtualizado;
+      return b.ordemEtapa - a.ordemEtapa;
+    });
+
+    return [lista[0] || null, lista[1] || null] as const;
+  }, [pontosHoje, funcionarios]);
 
   // Lista ordenada por NOME para o painel lateral de "Movimentações do Dia"
   const movimentacoesOrdenadas = useMemo(() => {
@@ -662,31 +709,77 @@ export const RegistroPontoModal: React.FC<RegistroPontoModalProps> = ({
               </div>
             </div>
 
-            {/* FEEDBACK IMEDIATO DO REGISTRO */}
+            {/* DUAS TAGS FIXAS: ÚLTIMA E PENÚLTIMA BATIDA */}
+            <div className="grid grid-cols-2 gap-2.5">
+              {[
+                { slot: 'ultima', item: ultimasDuasBatidas[0] },
+                { slot: 'penultima', item: ultimasDuasBatidas[1] }
+              ].map(({ slot, item }) => {
+                const isAlmoco = item?.categoria === 'ALMOCO';
+                return (
+                  <div
+                    key={slot}
+                    className={`rounded-2xl border px-3.5 py-2.5 flex flex-col justify-center transition-colors min-h-[62px] ${
+                      !item
+                        ? 'bg-slate-50/90 border-slate-200/80 text-slate-400'
+                        : isAlmoco
+                        ? 'bg-orange-50/90 border-orange-200 text-orange-950'
+                        : 'bg-blue-50/90 border-blue-200 text-blue-950'
+                    }`}
+                  >
+                    {item ? (
+                      <>
+                        <div className="flex justify-center mb-1.5">
+                          <span
+                            className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full text-white whitespace-nowrap ${
+                              isAlmoco ? 'bg-orange-500' : 'bg-blue-600'
+                            }`}
+                          >
+                            {item.tipoLabel}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline justify-between gap-2 min-w-0">
+                          <span className="text-xs font-extrabold truncate">
+                            {item.nome}
+                          </span>
+                          <span
+                            className={`text-sm font-black tabular-nums shrink-0 ${
+                              isAlmoco ? 'text-orange-700' : 'text-blue-700'
+                            }`}
+                          >
+                            {item.hora}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-[11px] font-semibold text-slate-400 text-center truncate">
+                        Aguardando registro
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* ALERTAS DE ERRO OU AVISO (ex: funcionário não encontrado / expediente encerrado) */}
             <AnimatePresence mode="wait">
-              {ultimoFeedback && (
+              {ultimoFeedback && ultimoFeedback.tipo !== 'sucesso' && (
                 <motion.div
                   key={ultimoFeedback.id}
                   initial={{ opacity: 0, y: 6, scale: 0.98 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -4, scale: 0.98 }}
                   className={`p-3.5 rounded-2xl border flex items-start gap-3 ${
-                    ultimoFeedback.tipo === 'sucesso'
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                      : ultimoFeedback.tipo === 'erro'
+                    ultimoFeedback.tipo === 'erro'
                       ? 'bg-rose-50 border-rose-300 text-rose-900'
                       : 'bg-amber-50 border-amber-300 text-amber-900'
                   }`}
                 >
-                  {ultimoFeedback.tipo === 'sucesso' ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertCircle
-                      className={`w-5 h-5 shrink-0 mt-0.5 ${
-                        ultimoFeedback.tipo === 'erro' ? 'text-rose-600' : 'text-amber-600'
-                      }`}
-                    />
-                  )}
+                  <AlertCircle
+                    className={`w-5 h-5 shrink-0 mt-0.5 ${
+                      ultimoFeedback.tipo === 'erro' ? 'text-rose-600' : 'text-amber-600'
+                    }`}
+                  />
                   <div className="min-w-0">
                     <div className="text-xs font-black uppercase tracking-wide">
                       {ultimoFeedback.titulo}
